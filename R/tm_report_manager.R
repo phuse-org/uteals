@@ -403,6 +403,7 @@ report_manager_server <- function(id, reports_path = "reports", auto_save = TRUE
       if (!"created_by" %in% names(df)) df$created_by <- character(0)
       if (!"locked_by" %in% names(df)) df$locked_by <- character(0)
       if (!"last_rebuild" %in% names(df)) df$last_rebuild <- character(0)
+      if (!"size" %in% names(df)) df$size <- character(0)
 
       # Ensure 'reports' is character
       df$reports <- as.character(df$reports)
@@ -425,6 +426,7 @@ report_manager_server <- function(id, reports_path = "reports", auto_save = TRUE
             created_by = user_name,
             locked_by = current_locked_by,
             last_rebuild = "Never",
+            size = "—",
             stringsAsFactors = FALSE
           )
           df <- rbind(new_row, df)
@@ -435,6 +437,7 @@ report_manager_server <- function(id, reports_path = "reports", auto_save = TRUE
       df$locked_by <- ifelse(is.na(df$locked_by) | df$locked_by == "", "", as.character(df$locked_by))
       df$created_by <- ifelse(is.na(df$created_by) | df$created_by == "", "", as.character(df$created_by))
       df$last_rebuild <- ifelse(is.na(df$last_rebuild) | df$last_rebuild == "", "Never", as.character(df$last_rebuild))
+      df$size <- ifelse(is.na(df$size) | df$size == "", "—", as.character(df$size))
 
       # Add status HTML column with Active/Locked/Unlocked logic
       if (nrow(df) > 0) {
@@ -464,7 +467,10 @@ report_manager_server <- function(id, reports_path = "reports", auto_save = TRUE
           is_active <- !is.null(current_title) && identical(report_name, as.character(current_title))
 
           # Lock status icon (first in actions)
-          is_my_lock <- !is.null(rm$my_locked_report) && rm$my_locked_report == report_name
+          user_name <- ifelse(interactive(), Sys.getenv("USER"), session$user)
+          if (is.null(user_name) || user_name == "") user_name <- "Current User"
+          is_my_lock <- (!is.null(rm$my_locked_report) && rm$my_locked_report == report_name) ||
+            (is_locked && identical(as.character(locked_by_val), user_name))
           if (is_locked) {
             if (is_my_lock) {
               # Clickable lock for user's own locks
@@ -546,12 +552,12 @@ report_manager_server <- function(id, reports_path = "reports", auto_save = TRUE
               )
             }
           } else {
-            # Unlocked report: can view, delete, and rebuild, cannot edit
+            # Unlocked report: can load, delete, and rebuild, cannot edit
             edit_btn <- paste0(
               '<button type="button" class="btn btn-sm btn-secondary" ',
               'disabled title="Report is unlocked" data-toggle="tooltip"><i class="fa fa-ban"></i></button>'
             )
-            load_btn <- create_action_button("load_row", report_name, "eye", "btn-info", "View this report")
+            load_btn <- create_action_button("load_row", report_name, "download", "btn-success", "Load this report")
             rebuild_btn <- create_action_button(
               "rebuild_row", report_name, "refresh", "btn-primary", "Rebuild report with new data"
             )
@@ -568,7 +574,7 @@ report_manager_server <- function(id, reports_path = "reports", auto_save = TRUE
       }
 
       # Rename columns for display
-      colnames(df) <- c("Report Title", "Created by", "Locked by", "Last Rebuild", "Status", "Actions")
+      colnames(df) <- c("Report Title", "Created by", "Locked by", "Last Rebuild", "Size", "Status", "Actions")
 
       # Render the datatable
       DT::datatable(
@@ -814,7 +820,10 @@ report_manager_server <- function(id, reports_path = "reports", auto_save = TRUE
       report_row <- avail_reports[avail_reports$reports == report_name, ]
       locked_by_val <- if (nrow(report_row) > 0) report_row$locked_by else ""
       is_locked <- !is.na(locked_by_val) && nzchar(locked_by_val)
-      is_my_lock <- !is.null(rm$my_locked_report) && rm$my_locked_report == report_name
+      user_name <- ifelse(interactive(), Sys.getenv("USER"), session$user)
+      if (is.null(user_name) || user_name == "") user_name <- "Current User"
+      is_my_lock <- (!is.null(rm$my_locked_report) && rm$my_locked_report == report_name) ||
+        (is_locked && identical(as.character(locked_by_val), user_name))
 
       if (is_locked && !is_my_lock) {
         # Others' locked report - view only
