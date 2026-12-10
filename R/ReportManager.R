@@ -66,6 +66,7 @@ ReportManager <- R6::R6Class("ReportManager", # nolint: object_name_linter
           created_by = character(0),
           locked_by = character(0),
           last_rebuild = character(0),
+          size = character(0),
           stringsAsFactors = FALSE
         )
       } else {
@@ -99,11 +100,26 @@ ReportManager <- R6::R6Class("ReportManager", # nolint: object_name_linter
           }
         }, FUN.VALUE = character(1), USE.NAMES = FALSE)
 
+        size_bytes <- vapply(reports, function(x) {
+          self$get_report_size_bytes(x)
+        }, FUN.VALUE = numeric(1), USE.NAMES = FALSE)
+
+        size_label <- vapply(size_bytes, function(b) {
+          if (b == 0) {
+            "—"
+          } else if (b < 1024^2) {
+            sprintf("%.0f KB", b / 1024)
+          } else {
+            sprintf("%.1f MB", b / 1024^2)
+          }
+        }, FUN.VALUE = character(1), USE.NAMES = FALSE)
+
         reports_df <- data.frame(
           reports = reports,
           created_by = created_by,
           locked_by = lockfiles,
           last_rebuild = last_rebuild,
+          size = size_label,
           stringsAsFactors = FALSE
         )
       }
@@ -157,6 +173,7 @@ ReportManager <- R6::R6Class("ReportManager", # nolint: object_name_linter
             {
               reporter$set_id(report_title)
               reporter$to_jsondir(path)
+              private$cleanup_orphaned_rds(path)
               private$save_card_codes(reporter, path)
             },
             error = function(e) {
@@ -191,8 +208,10 @@ ReportManager <- R6::R6Class("ReportManager", # nolint: object_name_linter
 
       tryCatch(
         {
-          # Change reporter ID and load saved report
           report_id <- jsonlite::read_json(file.path(report_dir, "Report.json"))$id
+
+          private$.loading_in_progress <- TRUE
+          on.exit(private$.loading_in_progress <- FALSE, add = TRUE)
 
           reporter$set_id(as.character(report_id))
           reporter$from_jsondir(report_dir)
@@ -200,19 +219,16 @@ ReportManager <- R6::R6Class("ReportManager", # nolint: object_name_linter
           # Only update state if loading succeeded
           if (!skip_lock) {
             if (!is.null(self$my_locked_report)) private$unlock_report(self$my_locked_report)
-
             if (!self$is_locked_by_other(report_title, message_type = "warning")) {
               private$lock_report(report_title)
-              self$read_only_mode(FALSE) # Full access
+              self$read_only_mode(FALSE)
             } else {
-              self$read_only_mode(TRUE) # Read-only access
+              self$read_only_mode(TRUE)
             }
-            self$current_report_title(report_title)
           } else {
-            # Skip lock mode is read-only
             self$read_only_mode(TRUE)
-            self$current_report_title(report_title)
           }
+          self$current_report_title(report_title)
         },
         error = function(e) {
           showNotification(e$message, type = "error")
@@ -321,8 +337,14 @@ ReportManager <- R6::R6Class("ReportManager", # nolint: object_name_linter
       if (!is.null(self$my_locked_report) && self$my_locked_report == report_title) {
         return(FALSE)
       }
-      if (file.exists(private$get_metadata_path(report_title, ".lockfile.rds"))) {
-        lockfile <- readRDS(private$get_metadata_path(report_title, ".lockfile.rds"))
+      lockfile_path <- private$get_metadata_path(report_title, ".lockfile.rds")
+      if (file.exists(lockfile_path)) {
+        lockfile <- readRDS(lockfile_path)
+        # If the lock belongs to the current user (e.g. stale lock after crash), reclaim it
+        if (identical(as.character(lockfile), private$get_user_name())) {
+          self$my_locked_report <- report_title
+          return(FALSE)
+        }
         if (verbose) {
           showNotification(paste(
             "This report is locked by:", lockfile,
@@ -431,6 +453,7 @@ ReportManager <- R6::R6Class("ReportManager", # nolint: object_name_linter
 
           # Auto-save only if report already exists, not in read-only mode, and not locked by others
           if (!is.null(current_title) && cards_count > 0 && !is_read_only &&
+            !self$is_loading() &&
             !self$is_locked_by_other(current_title, verbose = FALSE)) {
             # Guard against external uploads overwriting the active report:
             # If the reporter's ID no longer matches the current report title,
@@ -564,6 +587,37 @@ ReportManager <- R6::R6Class("ReportManager", # nolint: object_name_linter
       written
     },
 
+    #' Check whether a report load is currently in progress
+    #' @return `logical(1)`
+    is_loading = function() {
+      isTRUE(private$.loading_in_progress)
+    },
+
+    #' Get the on-disk size of a report's current card files in bytes
+    #' @description
+    #' Sums the file sizes of only the `.rds` files currently referenced by
+    #' `Report.json`. Orphaned files from previous saves are excluded.
+    #' Returns `0` when the report has no saved content.
+    #' @param report_title (`character`) Title of the report.
+    #' @return `numeric(1)` total size in bytes.
+    get_report_size_bytes = function(report_title) {
+      report_dir <- self$get_abs_report_path(report_title)
+      json_path <- file.path(report_dir, "Report.json")
+      if (!file.exists(json_path)) {
+        return(0)
+      }
+      report_json <- tryCatch(jsonlite::read_json(json_path), error = function(e) NULL)
+      if (is.null(report_json) || length(report_json$cards) == 0) {
+        return(0)
+      }
+      referenced <- vapply(report_json$cards, function(card) card$path, character(1))
+      sum(vapply(
+        file.path(report_dir, referenced),
+        function(f) if (file.exists(f)) file.size(f) else 0,
+        numeric(1)
+      ))
+    },
+
     #' Re-build reports
     #' @description
     #' Rebuild reports to include data that has changed.
@@ -630,6 +684,10 @@ ReportManager <- R6::R6Class("ReportManager", # nolint: object_name_linter
     }
   ),
   private = list(
+    #' Flag that is TRUE while a report is being loaded.
+    #' Suppresses auto-save during load.
+    .loading_in_progress = FALSE,
+
     #' Get current user name
     get_user_name = function() {
       user_name <- ifelse(interactive(), Sys.getenv("USER"), self$session$user)
@@ -667,6 +725,23 @@ ReportManager <- R6::R6Class("ReportManager", # nolint: object_name_linter
       if (!file.exists(creator_file)) {
         saveRDS(object = private$get_user_name(), file = creator_file)
       }
+    },
+
+    #' Remove .rds files in `path` that are not referenced by Report.json
+    cleanup_orphaned_rds = function(path) {
+      json_path <- file.path(path, "Report.json")
+      if (!file.exists(json_path)) {
+        return(invisible(NULL))
+      }
+      report_json <- tryCatch(jsonlite::read_json(json_path), error = function(e) NULL)
+      if (is.null(report_json)) {
+        return(invisible(NULL))
+      }
+      referenced <- vapply(report_json$cards, function(card) card$path, character(1))
+      all_rds <- list.files(path, pattern = "\\.rds$", full.names = FALSE)
+      orphans <- setdiff(all_rds, c(referenced, "code.rds"))
+      if (length(orphans) > 0) file.remove(file.path(path, orphans))
+      invisible(NULL)
     },
 
     #' Save code from each card as `code.rds` in the report directory.
