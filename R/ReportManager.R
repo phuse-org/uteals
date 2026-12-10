@@ -110,9 +110,13 @@ ReportManager <- R6::R6Class("ReportManager", # nolint: object_name_linter
         }, FUN.VALUE = numeric(1), USE.NAMES = FALSE)
 
         size_label <- vapply(size_bytes, function(b) {
-          if (b == 0) "—"
-          else if (b < 1024^2) sprintf("%.0f KB", b / 1024)
-          else sprintf("%.1f MB", b / 1024^2)
+          if (b == 0) {
+            "—"
+          } else if (b < 1024^2) {
+            sprintf("%.0f KB", b / 1024)
+          } else {
+            sprintf("%.1f MB", b / 1024^2)
+          }
         }, FUN.VALUE = character(1), USE.NAMES = FALSE)
 
         reports_df <- data.frame(
@@ -598,9 +602,13 @@ ReportManager <- R6::R6Class("ReportManager", # nolint: object_name_linter
     get_report_size_bytes = function(report_title) {
       report_dir <- self$get_abs_report_path(report_title)
       json_path <- file.path(report_dir, "Report.json")
-      if (!file.exists(json_path)) return(0)
+      if (!file.exists(json_path)) {
+        return(0)
+      }
       report_json <- tryCatch(jsonlite::read_json(json_path), error = function(e) NULL)
-      if (is.null(report_json) || length(report_json$cards) == 0) return(0)
+      if (is.null(report_json) || length(report_json$cards) == 0) {
+        return(0)
+      }
       referenced <- vapply(report_json$cards, function(card) card$path, character(1))
       sum(vapply(
         file.path(report_dir, referenced),
@@ -717,9 +725,13 @@ ReportManager <- R6::R6Class("ReportManager", # nolint: object_name_linter
     #' Remove .rds files in `path` that are not referenced by Report.json
     cleanup_orphaned_rds = function(path) {
       json_path <- file.path(path, "Report.json")
-      if (!file.exists(json_path)) return(invisible(NULL))
+      if (!file.exists(json_path)) {
+        return(invisible(NULL))
+      }
       report_json <- tryCatch(jsonlite::read_json(json_path), error = function(e) NULL)
-      if (is.null(report_json)) return(invisible(NULL))
+      if (is.null(report_json)) {
+        return(invisible(NULL))
+      }
       referenced <- vapply(report_json$cards, function(card) card$path, character(1))
       all_rds <- list.files(path, pattern = "\\.rds$", full.names = FALSE)
       orphans <- setdiff(all_rds, c(referenced, "code.rds"))
