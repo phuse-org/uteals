@@ -52,6 +52,8 @@ Initialize \code{ReportManager}}
     \item \href{#method-ReportManager-release_lock}{\code{ReportManager$release_lock()}}
     \item \href{#method-ReportManager-setup_csv_download}{\code{ReportManager$setup_csv_download()}}
     \item \href{#method-ReportManager-export_tables_to_csv}{\code{ReportManager$export_tables_to_csv()}}
+    \item \href{#method-ReportManager-is_loading}{\code{ReportManager$is_loading()}}
+    \item \href{#method-ReportManager-get_report_size_bytes}{\code{ReportManager$get_report_size_bytes()}}
     \item \href{#method-ReportManager-rebuild_report}{\code{ReportManager$rebuild_report()}}
     \item \href{#method-ReportManager-clone}{\code{ReportManager$clone()}}
   }
@@ -431,6 +433,46 @@ no tables are found.
   }
   \subsection{Returns}{
     character vector of written file paths.
+Check whether a report load is currently in progress
+  }
+}
+
+\if{html}{\out{<hr>}}
+\if{html}{\out{<a id="method-ReportManager-is_loading"></a>}}
+\if{latex}{\out{\hypertarget{method-ReportManager-is_loading}{}}}
+\subsection{\code{ReportManager$is_loading()}}{
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{ReportManager$is_loading()}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    \code{logical(1)}
+Get the on-disk size of a report's current card files in bytes
+  }
+}
+
+\if{html}{\out{<hr>}}
+\if{html}{\out{<a id="method-ReportManager-get_report_size_bytes"></a>}}
+\if{latex}{\out{\hypertarget{method-ReportManager-get_report_size_bytes}{}}}
+\subsection{\code{ReportManager$get_report_size_bytes()}}{
+  Sums the file sizes of only the \code{.rds} files currently referenced by
+\code{Report.json}. Orphaned files from previous saves are excluded.
+Returns \code{0} when the report has no saved content.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{ReportManager$get_report_size_bytes(report_title)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{report_title}}{(\code{character}) Title of the report.}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    \code{numeric(1)} total size in bytes.
 Re-build reports
   }
 }
@@ -452,11 +494,14 @@ a code used to generate these cards.
     \describe{
       \item{\code{report_title}}{(character) A title for the saved report.}
       \item{\code{rp}}{(Reporter) A reporter object passed from \code{teal::init}
+Flag that is TRUE while a report is being loaded.
+Suppresses auto-save during load.
 Get current user name
 Get metadata file path
 Lock report so that it can't be overwritten by another user
 Unlock report
 Save creator information
+Remove .rds files in \code{path} that are not referenced by Report.json
 Save code from each card as \code{code.rds} in the report directory.
 Extract all table-type content from a Reporter as a named list of data.frames
 Register \code{onSessionEnded} to unlock report when session is closed}
