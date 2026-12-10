@@ -25,11 +25,6 @@ ReportManager <- R6::R6Class("ReportManager", # nolint: object_name_linter
     #' `reactiveVal` field that indicates if current report is in read-only mode
     read_only_mode = NULL,
 
-    #' @field loading_in_progress (`logical(1)`)\cr
-    #' Flag that is TRUE while a report is being loaded.
-    #' Suppresses auto-save during load. Plain logical, not reactive.
-    loading_in_progress = FALSE,
-
     #' @field session
     #' Placeholder for Shiny session object
     session = NULL,
@@ -211,8 +206,8 @@ ReportManager <- R6::R6Class("ReportManager", # nolint: object_name_linter
         {
           report_id <- jsonlite::read_json(file.path(report_dir, "Report.json"))$id
 
-          self$loading_in_progress <- TRUE
-          on.exit(self$loading_in_progress <- FALSE, add = TRUE)
+          private$.loading_in_progress <- TRUE
+          on.exit(private$.loading_in_progress <- FALSE, add = TRUE)
 
           reporter$set_id(as.character(report_id))
           reporter$from_jsondir(report_dir)
@@ -454,7 +449,7 @@ ReportManager <- R6::R6Class("ReportManager", # nolint: object_name_linter
 
           # Auto-save only if report already exists, not in read-only mode, and not locked by others
           if (!is.null(current_title) && cards_count > 0 && !is_read_only &&
-            !isTRUE(self$loading_in_progress) &&
+            !self$is_loading() &&
             !self$is_locked_by_other(current_title, verbose = FALSE)) {
             # Guard against external uploads overwriting the active report:
             # If the reporter's ID no longer matches the current report title,
@@ -588,6 +583,12 @@ ReportManager <- R6::R6Class("ReportManager", # nolint: object_name_linter
       written
     },
 
+    #' Check whether a report load is currently in progress
+    #' @return `logical(1)`
+    is_loading = function() {
+      isTRUE(private$.loading_in_progress)
+    },
+
     #' Get the on-disk size of a report's current card files in bytes
     #' @description
     #' Sums the file sizes of only the `.rds` files currently referenced by
@@ -675,6 +676,10 @@ ReportManager <- R6::R6Class("ReportManager", # nolint: object_name_linter
     }
   ),
   private = list(
+    #' Flag that is TRUE while a report is being loaded.
+    #' Suppresses auto-save during load.
+    .loading_in_progress = FALSE,
+
     #' Get current user name
     get_user_name = function() {
       user_name <- ifelse(interactive(), Sys.getenv("USER"), self$session$user)
