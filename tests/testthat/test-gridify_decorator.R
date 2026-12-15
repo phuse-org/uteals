@@ -19,7 +19,7 @@ testthat::test_that("gridify_decorate wraps an rtables table and records reprodu
     watermark = list(text = "DRAFT", rotation = 30, font_size = 60, colour = "red", opacity = 0.2)
   )
 
-  testthat::expect_true(methods::is(res[["table"]], "gridifyClass"))
+  testthat::expect_s4_class(res[["table"]], "gridifyClass")
   code <- teal.code::get_code(res)
   testthat::expect_match(code, "formatters::toString(table, hsep = \"-\")", fixed = TRUE)
   testthat::expect_match(code, "gridify::pharma_layout_A4()", fixed = TRUE)
@@ -35,10 +35,10 @@ testthat::test_that("gridify_decorate code reproduces the decorated object", {
   q <- make_qenv(plot_code)
   res <- gridify_decorate(q, "plot", layout = quote(gridify::simple_layout()), texts = list(title = "My plot"))
 
-  testthat::expect_true(methods::is(res[["plot"]], "gridifyClass"))
+  testthat::expect_s4_class(res[["plot"]], "gridifyClass")
   env <- new.env()
   eval(parse(text = teal.code::get_code(res)), envir = env)
-  testthat::expect_true(methods::is(env$plot, "gridifyClass"))
+  testthat::expect_s4_class(env$plot, "gridifyClass")
   testthat::expect_identical(env$plot@elements$title$text, "My plot")
 })
 
@@ -216,7 +216,7 @@ testthat::test_that("gridify_decorator server applies the selected layout, cells
   shiny::testServer(decorator$server, args = list(data = mock_data), {
     session$setInputs(layout = "Pharma (A4)")
     res <- session$getReturned()()
-    testthat::expect_true(methods::is(res[["table"]], "gridifyClass"))
+    testthat::expect_s4_class(res[["table"]], "gridifyClass")
     testthat::expect_identical(res[["table"]]@elements$title_1$text, "Initial title")
     testthat::expect_identical(res[["table"]]@elements$watermark$text, "DRAFT")
 

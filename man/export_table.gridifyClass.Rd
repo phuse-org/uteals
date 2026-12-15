@@ -4,7 +4,15 @@
 \alias{export_table.gridifyClass}
 \title{Export a \code{gridifyClass} object from \code{teal.widgets::table_with_settings}}
 \usage{
-\method{export_table}{gridifyClass}(x, file, format, paginate = FALSE, lpp = NULL, file_name = file, ...)
+\method{export_table}{gridifyClass}(
+  x,
+  file,
+  format,
+  paginate = FALSE,
+  lpp = NULL,
+  file_name = file,
+  ...
+)
 }
 \arguments{
 \item{x}{(\code{gridifyClass}) object to export.}

@@ -239,7 +239,7 @@ gridify_is_colour <- function(x) {
 #' @noRd
 gridify_layout_cells <- function(layout) {
   layout_obj <- eval(layout, envir = new.env(parent = globalenv()))
-  if (!methods::is(layout_obj, "gridifyLayout")) {
+  if (!inherits(layout_obj, "gridifyLayout")) {
     stop("Each element of `layouts` must be a call returning a gridify::gridifyLayout object.", call. = FALSE)
   }
   names(layout_obj@cells@cells)
@@ -252,22 +252,21 @@ gridify_layout_cells <- function(layout) {
 #' @keywords internal
 #' @noRd
 gridify_object_expr <- function(x, output_sym) {
-  if (methods::is(x, "gridifyClass")) {
+  if (inherits(x, "gridifyClass")) {
     NULL
   } else if (inherits(x, "patchwork")) {
-    substitute(patchwork::patchworkGrob(obj), list(obj = output_sym))
+    bquote(patchwork::patchworkGrob(.(output_sym)))
   } else if (inherits(x, c("ggplot", "grob", "gt_tbl", "flextable"))) {
     output_sym
   } else if (inherits(x, c("trellis", "recordedplot"))) {
-    substitute(ggplotify::as.grob(obj), list(obj = output_sym))
+    bquote(ggplotify::as.grob(.(output_sym)))
   } else if (inherits(x, c("VTableTree", "listing_df"))) {
-    substitute(
+    bquote(
       grid::textGrob(
         # ASCII separator: the default em dash cannot be encoded by the standard pdf() device
-        formatters::toString(obj, hsep = "-"),
+        formatters::toString(.(output_sym), hsep = "-"),
         gp = grid::gpar(fontfamily = "mono")
-      ),
-      list(obj = output_sym)
+      )
     )
   } else {
     stop(
@@ -307,18 +306,16 @@ gridify_decorate <- function(data, output_name, layout, texts = list(), watermar
   }
 
   calls <- list(
-    substitute(
-      out <- gridify::gridify(object = obj, layout = layout),
-      list(out = output_sym, obj = object_expr, layout = layout)
+    bquote(
+      .(output_sym) <- gridify::gridify(object = .(object_expr), layout = .(layout))
     )
   )
 
   for (cell in names(texts)) {
     text <- texts[[cell]]
     if (!is.null(text) && nzchar(text)) {
-      calls <- c(calls, substitute(
-        out <- gridify::set_cell(out, cell, text),
-        list(out = output_sym, cell = cell, text = text)
+      calls <- c(calls, bquote(
+        .(output_sym) <- gridify::set_cell(.(output_sym), .(cell), .(text))
       ))
     }
   }
