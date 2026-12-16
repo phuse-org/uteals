@@ -267,7 +267,7 @@ ReportManager <- R6::R6Class("ReportManager", # nolint: object_name_linter
     #'
     #' @return the return of `self$list_reports()`
     reset = function() {
-      if (!is.null(self$current_report_title()) & !is.null(self$my_locked_report)) {
+      if (!is.null(self$current_report_title()) && !is.null(self$my_locked_report)) {
         private$unlock_report(self$my_locked_report)
       }
       self$current_report_title(NULL)
@@ -713,7 +713,7 @@ ReportManager <- R6::R6Class("ReportManager", # nolint: object_name_linter
 
     #' Unlock report
     unlock_report = function(report_title) {
-      if (!is.null(report_title) & dir.exists(self$get_abs_report_path(report_title))) {
+      if (!is.null(report_title) && dir.exists(self$get_abs_report_path(report_title))) {
         file.remove(private$get_metadata_path(report_title, ".lockfile.rds"))
         self$my_locked_report <- NULL
       }
