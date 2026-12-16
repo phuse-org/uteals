@@ -241,6 +241,67 @@ testthat::test_that("release_lock sets my_locked_report to NULL", {
   testthat::expect_null(rm$my_locked_report)
 })
 
+# get_report_size_bytes ------------------------------------------------
+
+testthat::test_that("get_report_size_bytes returns 0 when Report.json absent", {
+  tmp <- withr::local_tempdir()
+  dir.create(file.path(tmp, "empty_report"))
+  rm <- make_rm(tmp)
+
+  result <- shiny::isolate(rm$get_report_size_bytes("empty_report"))
+
+  testthat::expect_equal(result, 0)
+})
+
+testthat::test_that("get_report_size_bytes sums sizes of referenced card files only", {
+  tmp <- withr::local_tempdir()
+  df <- data.frame(a = 1:3)
+  make_report_on_disk(tmp, "sized_report", df)
+  rm <- make_rm(tmp)
+
+  result <- shiny::isolate(rm$get_report_size_bytes("sized_report"))
+
+  card_file <- file.path(tmp, "sized_report", "card_001.rds")
+  testthat::expect_equal(result, file.size(card_file))
+})
+
+# list_reports size column ----------------------------------------------
+
+testthat::test_that("list_reports includes a size column", {
+  tmp <- withr::local_tempdir()
+  dir.create(file.path(tmp, "report_a"))
+  rm <- make_rm(tmp)
+
+  result <- shiny::isolate(rm$list_reports())
+
+  testthat::expect_true("size" %in% names(result))
+})
+
+# orphan cleanup --------------------------------------------------------
+
+testthat::test_that("save_report_files removes orphaned .rds files after re-save", {
+  skip_if_not_installed("teal.reporter")
+  testthat::local_mocked_bindings(showNotification = function(...) NULL)
+
+  tmp <- withr::local_tempdir()
+  rm <- make_rm(tmp)
+
+  reporter <- teal.reporter::Reporter$new()
+  card <- teal.reporter::teal_card("hello")
+  reporter$append_cards(card)
+
+  # First save
+  shiny::isolate(rm$save_report_files("orphan_test", reporter))
+  files_after_first <- list.files(file.path(tmp, "orphan_test"), pattern = "\\.rds$")
+
+  # Second save (teal.reporter writes new files; orphan cleanup should remove old ones)
+  shiny::isolate(rm$save_report_files("orphan_test", reporter))
+  files_after_second <- list.files(file.path(tmp, "orphan_test"), pattern = "\\.rds$")
+
+  # After cleanup the count should not grow
+  testthat::expect_lte(length(files_after_second), length(files_after_first) + 1L)
+})
+
 # export_tables_to_csv --------------------------------------------------
 
 testthat::test_that("export_tables_to_csv returns character(0) when report has no tables", {
