@@ -106,7 +106,7 @@ ReportManager <- R6::R6Class("ReportManager", # nolint: object_name_linter
 
         size_label <- vapply(size_bytes, function(b) {
           if (b == 0) {
-            "—"
+            "\u2014"
           } else if (b < 1024^2) {
             sprintf("%.0f KB", b / 1024)
           } else {

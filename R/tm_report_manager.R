@@ -426,7 +426,7 @@ report_manager_server <- function(id, reports_path = "reports", auto_save = TRUE
             created_by = user_name,
             locked_by = current_locked_by,
             last_rebuild = "Never",
-            size = "—",
+            size = "\u2014",
             stringsAsFactors = FALSE
           )
           df <- rbind(new_row, df)
@@ -437,7 +437,7 @@ report_manager_server <- function(id, reports_path = "reports", auto_save = TRUE
       df$locked_by <- ifelse(is.na(df$locked_by) | df$locked_by == "", "", as.character(df$locked_by))
       df$created_by <- ifelse(is.na(df$created_by) | df$created_by == "", "", as.character(df$created_by))
       df$last_rebuild <- ifelse(is.na(df$last_rebuild) | df$last_rebuild == "", "Never", as.character(df$last_rebuild))
-      df$size <- ifelse(is.na(df$size) | df$size == "", "—", as.character(df$size))
+      df$size <- ifelse(is.na(df$size) | df$size == "", "\u2014", as.character(df$size))
 
       # Add status HTML column with Active/Locked/Unlocked logic
       if (nrow(df) > 0) {
