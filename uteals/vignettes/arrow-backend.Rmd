@@ -1,0 +1,223 @@
+---
+title: "Arrow Backend: Memory-Efficient teal Apps"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Arrow Backend: Memory-Efficient teal Apps}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", eval = FALSE)
+```
+
+## The problem
+
+A typical teal app loads every ADaM dataset into R memory at startup, regardless
+of which modules the user visits or which filters they apply. On a shared Posit
+Connect server with many concurrent users, this adds up quickly — most of that
+memory is idle most of the time.
+
+## How uteals solves it
+
+`uteals` keeps datasets in [Apache Parquet](https://parquet.apache.org/) files
+on disk and uses [Arrow](https://arrow.apache.org/docs/r/) to read only what is
+needed, when it is needed:
+
+- **At startup** — just the column names and types (~1 KB per dataset)
+- **When a filter is applied** — only the matching rows are read from disk
+- **When a module renders** — only the columns that module needs enter R memory
+
+The module still receives a plain `data.frame`. Nothing in the existing teal
+module ecosystem needs to change.
+
+```
+Standard teal:
+  app start → entire dataset in RAM → filter → filtered copy in RAM → module
+
+uteals Arrow:
+  app start → schema only (~1 KB)
+            → filter applied → Arrow reads matching rows from disk
+            → only needed columns pulled into RAM
+            → small data.frame → module renders as normal
+```
+
+**Benchmark** (50k subjects, ADSL + ADAE, SAFFL == "Y" filter active):
+
+| | Standard teal | uteals Arrow |
+|---|---|---|
+| Peak R memory | 135.8 MB | 13.2 MB |
+| Memory saving | — | **90% reduction** |
+
+---
+
+## Step 1: Convert datasets to Parquet
+
+Parquet is a columnar file format — it stores each column separately, which
+means Arrow can read only the columns you need without touching the rest.
+
+If your datasets are currently SAS `.sas7bdat` files or R `data.frame` objects,
+convert them once:
+
+```{r convert}
+library(arrow)
+
+# From a data.frame
+arrow::write_parquet(adsl, "adsl.parquet")
+arrow::write_parquet(adae, "adae.parquet")
+
+# From SAS (requires haven)
+arrow::write_parquet(haven::read_sas("adsl.sas7bdat"), "adsl.parquet")
+arrow::write_parquet(haven::read_sas("adae.sas7bdat"),  "adae.parquet")
+```
+
+This is a one-time step. The Parquet files can be stored alongside your app or
+on a shared network path.
+
+---
+
+## Step 2: Load datasets with open_dataset()
+
+Replace your existing `teal_data()` data loading with `arrow::open_dataset()`.
+This reads only the schema — no data enters R memory at this point.
+
+**Before (standard teal):**
+
+```{r before}
+library(teal)
+
+td <- teal_data() |>
+  within({
+    ADSL <- read.csv("adsl.csv")
+    ADAE <- read.csv("adae.csv")
+  })
+```
+
+**After (uteals Arrow):**
+
+```{r after}
+library(teal)
+library(uteals)
+library(arrow)
+
+td <- teal_data() |>
+  within(
+    {
+      library(arrow)
+      ADSL <- arrow::open_dataset(adsl_path)
+      ADAE <- arrow::open_dataset(adae_path)
+    },
+    adsl_path = "adsl.parquet",
+    adae_path = "adae.parquet"
+  )
+```
+
+The `within()` pattern passes the file paths as parameters so that teal's
+reproducibility mechanism (Show R Code) can record them correctly.
+
+---
+
+## Step 3: Register which columns each module needs
+
+Parquet's columnar format means unregistered columns are never read from disk.
+Call `register_arrow_select_columns()` once before `shinyApp()` runs, listing
+every column any module will need for that dataset.
+
+```{r register}
+register_arrow_select_columns("ADSL", c(
+  "STUDYID", "USUBJID", "ARM", "ACTARM",
+  "SEX", "AGE", "AGEGR1", "RACE", "ETHNIC", "SAFFL"
+))
+
+register_arrow_select_columns("ADAE", c(
+  "STUDYID", "USUBJID", "AESEQ", "ARM", "ACTARM",
+  "AEBODSYS", "AESOC", "AEDECOD", "AETERM",
+  "AESEV", "AESER", "AEREL", "SAFFL", "TRTEMFL"
+))
+```
+
+Key columns (join keys) are always retained automatically — you do not need to
+include them explicitly, though it does no harm to do so.
+
+---
+
+## Step 4: Everything else stays the same
+
+Join keys, filter slices, modules — all unchanged:
+
+```{r app}
+teal.data::join_keys(td) <- teal.data::join_keys(
+  teal.data::join_key("ADSL", "ADSL", c("STUDYID", "USUBJID")),
+  teal.data::join_key("ADAE", "ADAE", c("STUDYID", "USUBJID", "AESEQ")),
+  teal.data::join_key("ADSL", "ADAE", c("STUDYID", "USUBJID"))
+)
+
+app <- teal::init(
+  data    = td,
+  modules = teal::modules(
+    teal.modules.clinical::tm_t_summary(
+      label          = "Demographics",
+      dataname       = "ADSL",
+      arm_var        = choices_selected(c("ARM", "ACTARM"), "ARM"),
+      summarize_vars = choices_selected(c("SEX", "AGE", "AGEGR1", "RACE"), c("SEX", "AGE"))
+    ),
+    teal.modules.clinical::tm_t_events(
+      label    = "Adverse Events",
+      dataname = "ADAE",
+      arm_var  = choices_selected(c("ARM", "ACTARM"), "ARM"),
+      hlt      = choices_selected(c("AEBODSYS", "AESOC"), "AEBODSYS"),
+      llt      = choices_selected(c("AEDECOD", "AETERM"), "AEDECOD")
+    )
+  ),
+  filter = teal_slices(
+    teal_slice("ADSL", "SAFFL",  selected = "Y", title = "Safety Population"),
+    teal_slice("ADAE", "SAFFL",  selected = "Y", title = "Safety Population"),
+    teal_slice("ADAE", "TRTEMFL", selected = "Y", title = "Treatment-Emergent")
+  )
+)
+
+shiny::shinyApp(app$ui, app$server)
+```
+
+---
+
+## Summary of changes
+
+| What | Standard teal | uteals Arrow |
+|------|--------------|--------------|
+| Data loading | `read.csv()` / `haven::read_sas()` | `arrow::open_dataset()` |
+| Memory at startup | Full dataset in RAM | Schema only (~1 KB) |
+| Memory per render | Full dataset in RAM | Filtered + pruned columns only |
+| Filter panel | Works on in-memory data.frame | Pushes predicates to Parquet |
+| Modules | Receive `data.frame` | Receive `data.frame` (unchanged) |
+| Show R Code | Filter predicates only | Filter + select + collect pipeline |
+| Bookmarking | Works | Works |
+| Module changes needed | — | None |
+
+The only code changes required are in the data loading section of your app.
+All modules, decorators, transformators, and teal infrastructure work without
+modification.
+
+---
+
+## Backwards compatibility
+
+If you pass a regular `data.frame` instead of an Arrow dataset, uteals does
+nothing — standard teal behaviour applies. The Arrow path only activates when
+`open_dataset()` or `as_arrow_table()` objects are detected.
+
+---
+
+## Known limitations
+
+- **Column selections are global per dataset** — all modules sharing a dataset
+  share the same column set. Register the union of all columns needed across all
+  modules for that dataset.
+
+- **Cross-dataset subject filtering** — parent/join key filtering (e.g.
+  automatically filtering ADAE to only subjects in the ADSL safety population)
+  is not yet implemented. Apply such filters explicitly via `teal_slice()`.
+
+- **One Parquet file per dataset** — partitioned datasets (multiple Parquet
+  files in a directory) are supported via `open_dataset()` pointing to a
+  directory, but have not been tested in this context.
