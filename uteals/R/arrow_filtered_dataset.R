@@ -47,12 +47,12 @@ ArrowFilteredDataset <- R6::R6Class( # nolint
       # Store Arrow object
       private$arrow_dataset <- dataset
 
-      # Define data_filtered_fun BEFORE passing to ArrowFilterStates so that
-      # x_reactive in filter badges captures the correct Arrow function, not
-      # the parent's schema-only version.
+      # Returns the filtered Arrow object — NO collect.
+      # teal stores this in teal_data; collect_arrow_transformator collects
+      # it lazily when the module tab is first visited.
       private$data_filtered_fun <- function(sid = "") {
         checkmate::assert_character(sid)
-        obj  <- private$arrow_dataset
+        obj <- private$arrow_dataset
 
         filter_calls <- super$get_call(sid)
         for (fc in filter_calls) {
@@ -64,12 +64,21 @@ ArrowFilteredDataset <- R6::R6Class( # nolint
           })
         }
 
+        obj  # return Arrow object, not collected
+      }
+
+      # Collected version — used only by filter badge x_reactive and
+      # get_filter_overview after first tab visit. Never called by teal's
+      # main data pipeline.
+      private$data_filtered_collected <- function(sid = "") {
+        obj <- private$data_filtered_fun(sid)
+
         cols <- .arrow_select_columns[[private$dataname]]
         if (!is.null(cols)) {
-          available    <- names(arrow::schema(obj))
-          slice_cols   <- private$get_filter_slice_cols()
-          keep <- intersect(union(cols, union(self$get_keys(), slice_cols)), available)
-          obj  <- dplyr::select(obj, dplyr::all_of(keep))
+          available  <- names(arrow::schema(obj))
+          slice_cols <- private$get_filter_slice_cols()
+          keep       <- intersect(union(cols, union(self$get_keys(), slice_cols)), available)
+          obj        <- dplyr::select(obj, dplyr::all_of(keep))
         }
 
         result <- tryCatch(
@@ -86,21 +95,22 @@ ArrowFilteredDataset <- R6::R6Class( # nolint
         ))
 
         cb <- .arrow_collect_callbacks[[private$dataname]]
-        if (is.function(cb)) {
-          cb(private$dataname, nrow(result), as.numeric(object.size(result)) / 1e6)
-        }
+        if (is.function(cb)) cb(private$dataname, nrow(result), as.numeric(object.size(result)) / 1e6)
 
         result
       }
 
-      private$data_filtered <- shiny::reactive(private$data_filtered_fun())
+      private$data_filtered <- shiny::reactive({
+        private$collected <- TRUE
+        private$data_filtered_fun()
+      })
 
-      # Replace DFFilterStates with ArrowFilterStates, passing the correct
-      # data_filtered_fun so x_reactive in badges reads the post-collect data.frame.
+      # Replace DFFilterStates with ArrowFilterStates, passing the collected
+      # version for filter badge x_reactive (needs a data.frame, not Arrow).
       private$filter_states[["filter"]] <- ArrowFilterStates$new(
         arrow_ds      = dataset,
         schema_df     = schema_df,
-        data_reactive = private$data_filtered_fun,
+        data_reactive = private$data_filtered_collected,
         dataname      = dataname,
         keys          = keys
       )
@@ -160,8 +170,22 @@ ArrowFilteredDataset <- R6::R6Class( # nolint
     get_filter_overview = function() {
       subject_keys <- self$get_keys()
       total        <- nrow(private$arrow_dataset)
-      filtered_df  <- private$data_filtered()
-      n_filtered   <- nrow(filtered_df)
+
+      # Only compute filtered counts if data has already been collected.
+      # Avoids triggering a full collect on every dataset just to show
+      # filter panel overview counts.
+      if (!private$collected) {
+        return(data.frame(
+          dataname          = private$dataname,
+          obs               = total,
+          obs_filtered      = NA_integer_,
+          subjects          = NA_integer_,
+          subjects_filtered = NA_integer_
+        ))
+      }
+
+      filtered_df <- private$data_filtered_collected()
+      n_filtered  <- nrow(filtered_df)
 
       if (length(subject_keys) == 0L) {
         data.frame(dataname = private$dataname, obs = total, obs_filtered = n_filtered,
@@ -179,8 +203,10 @@ ArrowFilteredDataset <- R6::R6Class( # nolint
   ),
 
   private = list(
-    arrow_dataset  = NULL,
-    dataname       = NULL,
+    arrow_dataset            = NULL,
+    dataname                 = NULL,
+    collected                = FALSE,
+    data_filtered_collected  = NULL,
 
     # Return varnames of ALL registered filter slices (active or not).
     # Used by data_filtered_fun to ensure those columns are never pruned.
