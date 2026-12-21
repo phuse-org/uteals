@@ -89,7 +89,7 @@ report_manager_ui <- function(id) {
     DT::DTOutput(ns("report_list"), width = "75%"),
     tags$script(HTML(paste0("
     $(document).on('click', '.release-lock-btn', function() {
-      var reportName = $(this).data('report');
+      var reportName = $(this).attr('data-report');
       Shiny.setInputValue('", ns("release_lock_click"), "', reportName, {priority: 'event'});
     });
     Shiny.addCustomMessageHandler('trigger_csv_download', function(msg) {
@@ -154,14 +154,28 @@ report_manager_server <- function(id, reports_path = "reports", auto_save = TRUE
       showNotification(sprintf("Error %s: %s", action, conditionMessage(err)), type = "error")
     }
 
+    # Escape text for use in HTML content or attribute values
+    escape_html <- function(x) {
+      x <- gsub("&", "&amp;", x, fixed = TRUE)
+      x <- gsub("<", "&lt;", x, fixed = TRUE)
+      x <- gsub(">", "&gt;", x, fixed = TRUE)
+      x <- gsub('"', "&quot;", x, fixed = TRUE)
+      gsub("'", "&#39;", x, fixed = TRUE)
+    }
+
     create_action_button <- function(action, report_name, icon, btn_class, title) {
-      safe_name <- gsub("'", "\\'", report_name)
+      # Build the JS call with JSON string literals, then HTML-escape it for the attribute
+      onclick <- sprintf(
+        "Shiny.setInputValue(%s, %s, {priority: 'event'})",
+        jsonlite::toJSON(ns(action), auto_unbox = TRUE),
+        jsonlite::toJSON(report_name, auto_unbox = TRUE)
+      )
       sprintf(
         paste0(
-          '<button type="button" class="btn btn-sm %s" onclick="Shiny.setInputValue(\'%s\', \'%s\', ',
-          '{priority: \'event\'})" title="%s" data-toggle="tooltip"><i class="fa fa-%s"></i></button>'
+          '<button type="button" class="btn btn-sm %s" onclick="%s" ',
+          'title="%s" data-toggle="tooltip"><i class="fa fa-%s"></i></button>'
         ),
-        btn_class, ns(action), safe_name, title, icon
+        btn_class, escape_html(onclick), escape_html(title), icon
       )
     }
 
@@ -329,16 +343,23 @@ report_manager_server <- function(id, reports_path = "reports", auto_save = TRUE
 
     # Release lock by clicking on lock icon
     observeEvent(input$release_lock_click, {
-      release_candidate(input$release_lock_click)
+      report_name <- input$release_lock_click
+      release_candidate(report_name)
+      consequence <- if (rm$lock_status(report_name) == "mine") {
+        if (identical(rm$current_report_title(), report_name)) {
+          "The report will remain loaded but become read-only for you."
+        } else {
+          "Other users will then be able to edit it."
+        }
+      } else {
+        paste(
+          "The lock is held by another session of yours (for example another tab).",
+          "That session will no longer save changes, and you can then load the report here to edit it."
+        )
+      }
       showModal(modalDialog(
         title = "Release Lock",
-        sprintf(
-          paste0(
-            "Are you sure you want to release your lock on '%s'?",
-            "The report will remain loaded but become read-only for you."
-          ),
-          input$release_lock_click
-        ),
+        paste(sprintf("Are you sure you want to release your lock on '%s'?", report_name), consequence),
         footer = tagList(
           modalButton("Cancel"),
           actionButton(ns("confirm_release_lock"), "Yes, release lock")
@@ -403,6 +424,7 @@ report_manager_server <- function(id, reports_path = "reports", auto_save = TRUE
       if (!"created_by" %in% names(df)) df$created_by <- character(0)
       if (!"locked_by" %in% names(df)) df$locked_by <- character(0)
       if (!"last_rebuild" %in% names(df)) df$last_rebuild <- character(0)
+      if (!"size" %in% names(df)) df$size <- character(0)
 
       # Ensure 'reports' is character
       df$reports <- as.character(df$reports)
@@ -425,6 +447,7 @@ report_manager_server <- function(id, reports_path = "reports", auto_save = TRUE
             created_by = user_name,
             locked_by = current_locked_by,
             last_rebuild = "Never",
+            size = "\u2014",
             stringsAsFactors = FALSE
           )
           df <- rbind(new_row, df)
@@ -435,6 +458,7 @@ report_manager_server <- function(id, reports_path = "reports", auto_save = TRUE
       df$locked_by <- ifelse(is.na(df$locked_by) | df$locked_by == "", "", as.character(df$locked_by))
       df$created_by <- ifelse(is.na(df$created_by) | df$created_by == "", "", as.character(df$created_by))
       df$last_rebuild <- ifelse(is.na(df$last_rebuild) | df$last_rebuild == "", "Never", as.character(df$last_rebuild))
+      df$size <- ifelse(is.na(df$size) | df$size == "", "\u2014", as.character(df$size))
 
       # Add status HTML column with Active/Locked/Unlocked logic
       if (nrow(df) > 0) {
@@ -464,16 +488,24 @@ report_manager_server <- function(id, reports_path = "reports", auto_save = TRUE
           is_active <- !is.null(current_title) && identical(report_name, as.character(current_title))
 
           # Lock status icon (first in actions)
-          is_my_lock <- !is.null(rm$my_locked_report) && rm$my_locked_report == report_name
+          lock_status <- if (is_locked) rm$lock_status(report_name) else "none"
+          # Only the lock held by this session gives full access. The user's own lock from another
+          # session (another tab, or one that ended without cleanup) can be released, not used.
+          is_my_lock <- lock_status == "mine"
           if (is_locked) {
-            if (is_my_lock) {
+            if (lock_status %in% c("mine", "same_user")) {
               # Clickable lock for user's own locks
+              lock_title <- if (is_my_lock) {
+                "Click to release your lock"
+              } else {
+                "Locked by you in another session. Click to release that lock"
+              }
               lock_icon <- sprintf(
                 paste0(
                   '<i class="fa fa-lock release-lock-btn" style="color: red; ',
-                  'margin-right: 8px; cursor: pointer;" title="Click to release your lock" data-report="%s"></i>'
+                  'margin-right: 8px; cursor: pointer;" title="%s" data-report="%s"></i>'
                 ),
-                report_name
+                lock_title, escape_html(report_name)
               )
             } else {
               # Non-clickable lock for others' locks
@@ -546,12 +578,12 @@ report_manager_server <- function(id, reports_path = "reports", auto_save = TRUE
               )
             }
           } else {
-            # Unlocked report: can view, delete, and rebuild, cannot edit
+            # Unlocked report: can load, delete, and rebuild, cannot edit
             edit_btn <- paste0(
               '<button type="button" class="btn btn-sm btn-secondary" ',
               'disabled title="Report is unlocked" data-toggle="tooltip"><i class="fa fa-ban"></i></button>'
             )
-            load_btn <- create_action_button("load_row", report_name, "eye", "btn-info", "View this report")
+            load_btn <- create_action_button("load_row", report_name, "download", "btn-success", "Load this report")
             rebuild_btn <- create_action_button(
               "rebuild_row", report_name, "refresh", "btn-primary", "Rebuild report with new data"
             )
@@ -568,12 +600,13 @@ report_manager_server <- function(id, reports_path = "reports", auto_save = TRUE
       }
 
       # Rename columns for display
-      colnames(df) <- c("Report Title", "Created by", "Locked by", "Last Rebuild", "Status", "Actions")
+      colnames(df) <- c("Report Title", "Created by", "Locked by", "Last Rebuild", "Size", "Status", "Actions")
 
       # Render the datatable
       DT::datatable(
         df,
-        escape = FALSE,
+        # Status and Actions hold generated HTML; every other column is user-provided text
+        escape = c("Report Title", "Created by", "Locked by", "Last Rebuild", "Size"),
         selection = "single",
         rownames = FALSE,
         options = list(
@@ -814,13 +847,22 @@ report_manager_server <- function(id, reports_path = "reports", auto_save = TRUE
       report_row <- avail_reports[avail_reports$reports == report_name, ]
       locked_by_val <- if (nrow(report_row) > 0) report_row$locked_by else ""
       is_locked <- !is.na(locked_by_val) && nzchar(locked_by_val)
-      is_my_lock <- !is.null(rm$my_locked_report) && rm$my_locked_report == report_name
+      lock_status <- if (is_locked) rm$lock_status(report_name) else "none"
+      is_my_lock <- lock_status == "mine"
 
       if (is_locked && !is_my_lock) {
-        # Others' locked report - view only
+        # Locked by another user or session - view only
+        view_msg <- if (lock_status == "same_user") {
+          paste(
+            "This report is locked by you in another session. You can view it but cannot make changes",
+            "until you release that lock using the lock icon. Do you want to continue?"
+          )
+        } else {
+          "This report is locked by another user. You can view it but cannot make changes. Do you want to continue?"
+        }
         showModal(modalDialog(
           title = "View Report (Read-Only)",
-          "This report is locked by another user. You can view it but cannot make changes. Do you want to continue?",
+          view_msg,
           footer = tagList(
             modalButton("Cancel"),
             actionButton(ns("confirm_view_report"), "Yes, view report")

@@ -44,6 +44,7 @@ Initialize \code{ReportManager}}
     \item \href{#method-ReportManager-reset}{\code{ReportManager$reset()}}
     \item \href{#method-ReportManager-delete_report}{\code{ReportManager$delete_report()}}
     \item \href{#method-ReportManager-is_locked_by_other}{\code{ReportManager$is_locked_by_other()}}
+    \item \href{#method-ReportManager-lock_status}{\code{ReportManager$lock_status()}}
     \item \href{#method-ReportManager-rename_report}{\code{ReportManager$rename_report()}}
     \item \href{#method-ReportManager-is_new_report}{\code{ReportManager$is_new_report()}}
     \item \href{#method-ReportManager-create_new_report}{\code{ReportManager$create_new_report()}}
@@ -52,6 +53,7 @@ Initialize \code{ReportManager}}
     \item \href{#method-ReportManager-release_lock}{\code{ReportManager$release_lock()}}
     \item \href{#method-ReportManager-setup_csv_download}{\code{ReportManager$setup_csv_download()}}
     \item \href{#method-ReportManager-export_tables_to_csv}{\code{ReportManager$export_tables_to_csv()}}
+    \item \href{#method-ReportManager-get_report_size_bytes}{\code{ReportManager$get_report_size_bytes()}}
     \item \href{#method-ReportManager-rebuild_report}{\code{ReportManager$rebuild_report()}}
     \item \href{#method-ReportManager-clone}{\code{ReportManager$clone()}}
   }
@@ -262,7 +264,37 @@ Checks if report is locked by another user}
     \if{html}{\out{</div>}}
   }
   \subsection{Returns}{
-    logical(1) TRUE if locked by another user, FALSE if unlocked or locked by me
+    logical(1) TRUE if locked by another user or session, FALSE if unlocked or locked by this session
+Get the lock status of a report from the point of view of this session
+  }
+}
+
+\if{html}{\out{<hr>}}
+\if{html}{\out{<a id="method-ReportManager-lock_status"></a>}}
+\if{latex}{\out{\hypertarget{method-ReportManager-lock_status}{}}}
+\subsection{\code{ReportManager$lock_status()}}{
+  Lock ownership is decided by a per-session token stored in the lock file, so two
+sessions of the same user (or of different users sharing a fallback user name)
+do not share a lock. Lock files written by older versions only hold a user name;
+those count as this session's lock only if this session recorded taking it.
+This method does not change any state.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{ReportManager$lock_status(report_title)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{report_title}}{(\code{character}) Title of the report.}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    \code{character(1)}: \code{"none"} if the report is not locked, \code{"mine"} if this session
+holds the lock, \code{"same_user"} if another session of the current user holds it
+(for example a crashed or still open tab), \code{"other"} otherwise. Without an authenticated
+user name, locks of other sessions are always \code{"other"}.
 Rename report
   }
 }
@@ -431,6 +463,31 @@ no tables are found.
   }
   \subsection{Returns}{
     character vector of written file paths.
+Get the on-disk size of a report's current card files in bytes
+  }
+}
+
+\if{html}{\out{<hr>}}
+\if{html}{\out{<a id="method-ReportManager-get_report_size_bytes"></a>}}
+\if{latex}{\out{\hypertarget{method-ReportManager-get_report_size_bytes}{}}}
+\subsection{\code{ReportManager$get_report_size_bytes()}}{
+  Sums the file sizes of only the \code{.rds} files currently referenced by
+\code{Report.json}. Orphaned files from previous saves are excluded.
+Returns \code{0} when the report has no saved content.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{ReportManager$get_report_size_bytes(report_title)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{report_title}}{(\code{character}) Title of the report.}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    \code{numeric(1)} total size in bytes.
 Re-build reports
   }
 }
@@ -452,14 +509,10 @@ a code used to generate these cards.
     \describe{
       \item{\code{report_title}}{(character) A title for the saved report.}
       \item{\code{rp}}{(Reporter) A reporter object passed from \code{teal::init}
-Get current user name
-Get metadata file path
-Lock report so that it can't be overwritten by another user
-Unlock report
-Save creator information
-Save code from each card as \code{code.rds} in the report directory.
-Extract all table-type content from a Reporter as a named list of data.frames
-Register \code{onSessionEnded} to unlock report when session is closed}
+Cards as they were right after the last \code{load_report()}, or \code{NULL}.
+Lets the auto-save observer skip the save that the load itself triggers.
+Token identifying this session in lock files.
+Read a report's lock file}
     }
     \if{html}{\out{</div>}}
   }
