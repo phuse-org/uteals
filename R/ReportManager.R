@@ -713,12 +713,12 @@ ReportManager <- R6::R6Class("ReportManager", # nolint: object_name_linter
     #' Lets the auto-save observer skip the save that the load itself triggers.
     .loaded_cards = NULL,
 
-    #' Token identifying this session in lockfiles.
+    #' Token identifying this session in lock files.
     .lock_token = NULL,
 
-    #' Read a report's lockfile
+    #' Read a report's lock file
     #' @return `NULL` if the report is not locked, otherwise a list with `user` and `token`
-    #' (`token` is `NA` for lockfiles written by older versions, which stored only the user name).
+    #' (`token` is `NA` for lock files written by older versions, which stored only the user name).
     read_lock = function(report_title) {
       lockfile_path <- private$get_metadata_path(report_title, ".lockfile.rds")
       if (!file.exists(lockfile_path)) {
@@ -757,7 +757,7 @@ ReportManager <- R6::R6Class("ReportManager", # nolint: object_name_linter
     },
 
     #' Unlock report
-    #' Removes the lockfile only if this session holds the lock, or if `force` is `TRUE`
+    #' Removes the lock file only if this session holds the lock, or if `force` is `TRUE`
     #' (an explicit unlock or release requested by the user).
     unlock_report = function(report_title, force = FALSE) {
       if (is.null(report_title)) {

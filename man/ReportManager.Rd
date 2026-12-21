@@ -510,8 +510,8 @@ a code used to generate these cards.
       \item{\code{rp}}{(Reporter) A reporter object passed from \code{teal::init}
 Cards as they were right after the last \code{load_report()}, or \code{NULL}.
 Lets the auto-save observer skip the save that the load itself triggers.
-Token identifying this session in lockfiles.
-Read a report's lockfile}
+Token identifying this session in lock files.
+Read a report's lock file}
     }
     \if{html}{\out{</div>}}
   }
