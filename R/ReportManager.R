@@ -229,6 +229,8 @@ ReportManager <- R6::R6Class("ReportManager", # nolint: object_name_linter
             self$read_only_mode(TRUE)
           }
           self$current_report_title(report_title)
+          # Refresh the list so the report table shows the lock just taken
+          self$list_reports()
         },
         error = function(e) {
           showNotification(e$message, type = "error")

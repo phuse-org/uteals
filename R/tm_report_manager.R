@@ -343,16 +343,23 @@ report_manager_server <- function(id, reports_path = "reports", auto_save = TRUE
 
     # Release lock by clicking on lock icon
     observeEvent(input$release_lock_click, {
-      release_candidate(input$release_lock_click)
+      report_name <- input$release_lock_click
+      release_candidate(report_name)
+      consequence <- if (rm$lock_status(report_name) == "mine") {
+        if (identical(rm$current_report_title(), report_name)) {
+          "The report will remain loaded but become read-only for you."
+        } else {
+          "Other users will then be able to edit it."
+        }
+      } else {
+        paste(
+          "The lock is held by another session of yours (for example another tab).",
+          "That session will no longer save changes, and you can then load the report here to edit it."
+        )
+      }
       showModal(modalDialog(
         title = "Release Lock",
-        sprintf(
-          paste0(
-            "Are you sure you want to release your lock on '%s'?",
-            "The report will remain loaded but become read-only for you."
-          ),
-          input$release_lock_click
-        ),
+        paste(sprintf("Are you sure you want to release your lock on '%s'?", report_name), consequence),
         footer = tagList(
           modalButton("Cancel"),
           actionButton(ns("confirm_release_lock"), "Yes, release lock")

@@ -664,3 +664,22 @@ testthat::test_that("auto-save switches to read-only when the lock was taken by 
     }
   )
 })
+
+testthat::test_that("load_report refreshes available_reports with the lock just taken", {
+  skip_if_not_installed("teal.reporter")
+  testthat::local_mocked_bindings(showNotification = function(...) NULL)
+  tmp <- withr::local_tempdir()
+
+  rm_setup <- make_rm(tmp)
+  src <- teal.reporter::Reporter$new()
+  src$append_cards(teal.reporter::teal_card("hello"))
+  shiny::isolate(rm_setup$save_report_files("listed", src))
+  shiny::isolate(rm_setup$release_lock("listed"))
+
+  rm <- make_rm(tmp)
+  testthat::expect_true(is.na(shiny::isolate(rm$available_reports())$locked_by))
+
+  shiny::isolate(rm$load_report("listed", teal.reporter::Reporter$new()))
+
+  testthat::expect_identical(shiny::isolate(rm$available_reports())$locked_by, "Current User")
+})
