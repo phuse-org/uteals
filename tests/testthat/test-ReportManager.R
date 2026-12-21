@@ -4,6 +4,12 @@ make_rm <- function(reports_path) {
   shiny::isolate(ReportManager$new(reports_path = reports_path, session = NULL))
 }
 
+# A ReportManager whose session has an authenticated user name
+make_rm_user <- function(reports_path, user = "alice") {
+  session <- list(user = user, token = NULL, onSessionEnded = function(...) NULL)
+  shiny::isolate(ReportManager$new(reports_path = reports_path, session = session))
+}
+
 make_report_on_disk <- function(reports_path, report_title, df = NULL) {
   report_dir <- file.path(reports_path, report_title)
   dir.create(report_dir, recursive = TRUE)
@@ -353,7 +359,7 @@ testthat::test_that("orphan cleanup removes nothing when a card in Report.json h
   report_dir <- write_json_without_paths(tmp, "legacy")
   rm <- make_rm(tmp)
 
-  rm$.__enclos_env__$private$cleanup_orphaned_rds(report_dir)
+  rm$.__enclos_env__$private$cleanup_orphaned_rds(report_dir, "file0abc123.rds")
 
   testthat::expect_true(file.exists(file.path(report_dir, "file0abc123.rds")))
 })
@@ -364,8 +370,8 @@ testthat::test_that("a lock taken by one session is not the lock of another sess
   testthat::local_mocked_bindings(showNotification = function(...) NULL)
   tmp <- withr::local_tempdir()
   dir.create(file.path(tmp, "report_a"))
-  rm1 <- make_rm(tmp)
-  rm2 <- make_rm(tmp)
+  rm1 <- make_rm_user(tmp)
+  rm2 <- make_rm_user(tmp)
 
   rm1$.__enclos_env__$private$lock_report("report_a")
 
@@ -422,9 +428,9 @@ testthat::test_that("release_lock releases the user's own lock left by another s
   testthat::local_mocked_bindings(showNotification = function(...) NULL)
   tmp <- withr::local_tempdir()
   dir.create(file.path(tmp, "report_a"))
-  rm_old <- make_rm(tmp)
+  rm_old <- make_rm_user(tmp)
   rm_old$.__enclos_env__$private$lock_report("report_a")
-  rm <- make_rm(tmp)
+  rm <- make_rm_user(tmp)
 
   shiny::isolate(rm$release_lock("report_a"))
 
@@ -435,13 +441,76 @@ testthat::test_that("unlock_report_public unlocks the user's own lock left by an
   testthat::local_mocked_bindings(showNotification = function(...) NULL)
   tmp <- withr::local_tempdir()
   dir.create(file.path(tmp, "report_a"))
-  rm_old <- make_rm(tmp)
+  rm_old <- make_rm_user(tmp)
   rm_old$.__enclos_env__$private$lock_report("report_a")
-  rm <- make_rm(tmp)
+  rm <- make_rm_user(tmp)
 
   shiny::isolate(rm$unlock_report_public("report_a"))
 
   testthat::expect_false(file.exists(file.path(tmp, "report_a", ".lockfile.rds")))
+})
+
+testthat::test_that("without an authenticated user, another session's lock is never 'same_user'", {
+  testthat::local_mocked_bindings(showNotification = function(...) NULL)
+  tmp <- withr::local_tempdir()
+  dir.create(file.path(tmp, "report_a"))
+  rm_a <- make_rm(tmp)
+  rm_a$.__enclos_env__$private$lock_report("report_a")
+  rm_b <- make_rm(tmp)
+
+  testthat::expect_identical(rm_b$lock_status("report_a"), "other")
+
+  shiny::isolate(rm_b$release_lock("report_a"))
+
+  testthat::expect_true(file.exists(file.path(tmp, "report_a", ".lockfile.rds")))
+})
+
+testthat::test_that("an empty or corrupt lock file counts as no lock", {
+  testthat::local_mocked_bindings(showNotification = function(...) NULL)
+  tmp <- withr::local_tempdir()
+  dir.create(file.path(tmp, "report_a"))
+  file.create(file.path(tmp, "report_a", ".lockfile.rds"))
+  rm <- make_rm(tmp)
+
+  testthat::expect_identical(rm$lock_status("report_a"), "none")
+  testthat::expect_false(shiny::isolate(rm$is_locked_by_other("report_a", verbose = FALSE)))
+  testthat::expect_true(is.na(shiny::isolate(rm$list_reports())$locked_by))
+
+  rm$.__enclos_env__$private$lock_report("report_a")
+  testthat::expect_identical(rm$lock_status("report_a"), "mine")
+})
+
+testthat::test_that("orphan cleanup only removes the given candidate files", {
+  tmp <- withr::local_tempdir()
+  report_dir <- file.path(tmp, "report_a")
+  dir.create(report_dir)
+  for (f in c("file0aaa.rds", "file0bbb.rds", "file0ccc.rds")) saveRDS(f, file.path(report_dir, f))
+  jsonlite::write_json(
+    list(id = "report_a", cards = list(list(name = "card_001", path = "file0aaa.rds"))),
+    file.path(report_dir, "Report.json"),
+    auto_unbox = TRUE
+  )
+  rm <- make_rm(tmp)
+
+  # file0ccc.rds stands for a card file another session wrote after the snapshot was taken
+  rm$.__enclos_env__$private$cleanup_orphaned_rds(report_dir, c("file0aaa.rds", "file0bbb.rds"))
+
+  testthat::expect_true(file.exists(file.path(report_dir, "file0aaa.rds")))
+  testthat::expect_false(file.exists(file.path(report_dir, "file0bbb.rds")))
+  testthat::expect_true(file.exists(file.path(report_dir, "file0ccc.rds")))
+})
+
+testthat::test_that("release_lock on the current report makes it read-only", {
+  testthat::local_mocked_bindings(showNotification = function(...) NULL)
+  tmp <- withr::local_tempdir()
+  dir.create(file.path(tmp, "report_a"))
+  rm <- make_rm(tmp)
+  rm$.__enclos_env__$private$lock_report("report_a")
+  shiny::isolate(rm$current_report_title("report_a"))
+
+  shiny::isolate(rm$release_lock("report_a"))
+
+  testthat::expect_true(shiny::isolate(rm$read_only_mode()))
 })
 
 # auto-save after load --------------------------------------------------
@@ -546,4 +615,52 @@ testthat::test_that("export_tables_to_csv writes one CSV per card when multiple 
 
   testthat::expect_length(result, 2L)
   testthat::expect_true(all(file.exists(result)))
+})
+
+testthat::test_that("auto-save switches to read-only when the lock was taken by another session", {
+  skip_if_not_installed("teal.reporter")
+  notifications <- character(0)
+  testthat::local_mocked_bindings(
+    showNotification = function(ui, ...) notifications <<- c(notifications, ui),
+    withProgress = function(expr, ...) expr,
+    incProgress = function(...) NULL
+  )
+  tmp <- withr::local_tempdir()
+
+  rm_setup <- make_rm(tmp)
+  src <- teal.reporter::Reporter$new()
+  src$append_cards(teal.reporter::teal_card("hello"))
+  shiny::isolate(rm_setup$save_report_files("taken", src))
+  shiny::isolate(rm_setup$release_lock("taken"))
+
+  card_files <- function() {
+    sort(list.files(file.path(tmp, "taken"), pattern = "^file[0-9a-f]+\\.rds$"))
+  }
+  reporter <- teal.reporter::Reporter$new()
+  rm_other <- make_rm(tmp)
+
+  shiny::testServer(
+    function(input, output, session) {
+      rm <- ReportManager$new(reports_path = tmp, session = session)
+      rm$auto_save_observer(reporter)
+    },
+    {
+      rm$load_report("taken", reporter)
+      session$flushReact()
+      testthat::expect_identical(rm$lock_status("taken"), "mine")
+
+      # Another session forcibly unlocks the report and takes the lock
+      shiny::isolate(rm_other$unlock_report_public("taken"))
+      rm_other$.__enclos_env__$private$lock_report("taken")
+      before <- card_files()
+
+      reporter$append_cards(teal.reporter::teal_card("world"))
+      session$flushReact()
+
+      testthat::expect_true(shiny::isolate(rm$read_only_mode()))
+      testthat::expect_null(rm$my_locked_report)
+      testthat::expect_identical(card_files(), before)
+      testthat::expect_true(any(grepl("no longer hold the lock", notifications)))
+    }
+  )
 })

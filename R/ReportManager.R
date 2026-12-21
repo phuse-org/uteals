@@ -171,9 +171,12 @@ ReportManager <- R6::R6Class("ReportManager", # nolint: object_name_linter
           path <- self$get_abs_report_path(report_title)
           tryCatch(
             {
+              # Only files present before this write may be cleaned up, so card files written
+              # meanwhile by another session (e.g. a rebuild) are never deleted.
+              previous_card_files <- private$list_card_files(path)
               reporter$set_id(report_title)
               reporter$to_jsondir(path)
-              private$cleanup_orphaned_rds(path)
+              private$cleanup_orphaned_rds(path, previous_card_files)
               private$save_card_codes(reporter, path)
             },
             error = function(e) {
@@ -208,10 +211,7 @@ ReportManager <- R6::R6Class("ReportManager", # nolint: object_name_linter
 
       tryCatch(
         {
-          report_id <- jsonlite::read_json(file.path(report_dir, "Report.json"))$id
-
-          reporter$set_id(as.character(report_id))
-          reporter$from_jsondir(report_dir)
+          private$read_report_dir(reporter, report_dir)
           # Remember what was just loaded so that the auto-save observer, which runs on a later
           # reactive flush, can skip re-saving content that is already on disk.
           private$.loaded_cards <- shiny::isolate(reporter$get_cards())
@@ -365,7 +365,8 @@ ReportManager <- R6::R6Class("ReportManager", # nolint: object_name_linter
     #' @param report_title (`character`) Title of the report.
     #' @return `character(1)`: `"none"` if the report is not locked, `"mine"` if this session
     #' holds the lock, `"same_user"` if another session of the current user holds it
-    #' (for example a crashed or still open tab), `"other"` otherwise.
+    #' (for example a crashed or still open tab), `"other"` otherwise. Without an authenticated
+    #' user name, locks of other sessions are always `"other"`.
     lock_status = function(report_title) {
       lock <- private$read_lock(report_title)
       if (is.null(lock)) {
@@ -376,9 +377,11 @@ ReportManager <- R6::R6Class("ReportManager", # nolint: object_name_linter
       } else {
         identical(self$my_locked_report, report_title)
       }
+      # Without an authenticated user everyone shares the fallback name, so a matching name
+      # says nothing about who holds the lock.
       if (is_mine) {
         "mine"
-      } else if (identical(lock$user, private$get_user_name())) {
+      } else if (!private$is_fallback_user() && identical(lock$user, private$get_user_name())) {
         "same_user"
       } else {
         "other"
@@ -485,6 +488,22 @@ ReportManager <- R6::R6Class("ReportManager", # nolint: object_name_linter
             self$reset()
           }
 
+          # This session believes it can edit, but its lock was released or taken over
+          # (e.g. from another tab): stop editing instead of silently skipping saves.
+          if (!is.null(current_title) && cards_count > 0 && !is_read_only &&
+            self$lock_status(current_title) != "mine") {
+            if (identical(self$my_locked_report, current_title)) self$my_locked_report <- NULL
+            self$read_only_mode(TRUE)
+            showNotification(
+              paste(
+                "You no longer hold the lock on this report, so changes cannot be saved.",
+                "The report is now read-only. Load it again to edit."
+              ),
+              type = "warning"
+            )
+            return()
+          }
+
           # Auto-save only if report already exists, not in read-only mode, and not locked by others
           if (!is.null(current_title) && cards_count > 0 && !is_read_only &&
             !just_loaded &&
@@ -535,6 +554,7 @@ ReportManager <- R6::R6Class("ReportManager", # nolint: object_name_linter
       # left by another session (another tab, or a session that ended without cleanup).
       if (!is.null(report_title) && self$lock_status(report_title) %in% c("mine", "same_user")) {
         private$unlock_report(report_title, force = TRUE)
+        if (identical(self$current_report_title(), report_title)) self$read_only_mode(TRUE)
         self$list_reports()
         showNotification(paste("Released lock on report:", report_title, "(now read-only)"), type = "message")
       } else {
@@ -602,9 +622,7 @@ ReportManager <- R6::R6Class("ReportManager", # nolint: object_name_linter
       }
 
       reporter <- teal.reporter::Reporter$new()
-      report_id <- jsonlite::read_json(file.path(report_dir, "Report.json"))$id
-      reporter$set_id(as.character(report_id))
-      reporter$from_jsondir(report_dir)
+      private$read_report_dir(reporter, report_dir)
 
       tables <- private$extract_tables_from_reporter(reporter)
       if (length(tables) == 0) {
@@ -653,9 +671,7 @@ ReportManager <- R6::R6Class("ReportManager", # nolint: object_name_linter
     rebuild_report = function(report_title, rp) {
       reporter <- teal.reporter::Reporter$new()
       report_dir <- self$get_abs_report_path(report_title)
-      report_id <- jsonlite::read_json(file.path(report_dir, "Report.json"))$id
-      reporter$set_id(as.character(report_id))
-      reporter$from_jsondir(report_dir)
+      private$read_report_dir(reporter, report_dir)
 
       cards <- reporter$get_cards()
       code_file <- file.path(report_dir, "code.rds")
@@ -717,7 +733,8 @@ ReportManager <- R6::R6Class("ReportManager", # nolint: object_name_linter
     .lock_token = NULL,
 
     #' Read a report's lock file
-    #' @return `NULL` if the report is not locked, otherwise a list with `user` and `token`
+    #' @return `NULL` if the report is not locked or the lock file is unreadable, otherwise a
+    #' list with `user` and `token`
     #' (`token` is `NA` for lock files written by older versions, which stored only the user name).
     read_lock = function(report_title) {
       lockfile_path <- private$get_metadata_path(report_title, ".lockfile.rds")
@@ -726,18 +743,30 @@ ReportManager <- R6::R6Class("ReportManager", # nolint: object_name_linter
       }
       val <- tryCatch(readRDS(lockfile_path), error = function(e) NULL)
       as_string <- function(x) if (length(x) == 1 && !is.na(x)) as.character(x) else NA_character_
-      if (is.list(val)) {
+      lock <- if (is.list(val)) {
         list(user = as_string(val$user), token = as_string(val$token))
       } else {
         list(user = as_string(val), token = NA_character_)
       }
+      # An empty or corrupt lock file (e.g. a crash while writing it) identifies no one:
+      # treat it as no lock, so the report can be used and the file overwritten.
+      if (is.na(lock$user) && is.na(lock$token)) NULL else lock
     },
 
     #' Get current user name
     get_user_name = function() {
-      user_name <- if (interactive()) Sys.getenv("USER") else self$session$user
-      if (length(user_name) != 1 || is.na(user_name) || user_name == "") user_name <- "Current User"
-      as.character(user_name)
+      if (private$is_fallback_user()) "Current User" else as.character(private$raw_user_name())
+    },
+
+    #' User name from the environment or Shiny session, possibly `NULL` or empty
+    raw_user_name = function() {
+      if (interactive()) Sys.getenv("USER") else self$session$user
+    },
+
+    #' Whether no real user name is available and the shared fallback name is used
+    is_fallback_user = function() {
+      user_name <- private$raw_user_name()
+      length(user_name) != 1 || is.na(user_name) || user_name == ""
     },
 
     #' Get metadata file path
@@ -781,6 +810,24 @@ ReportManager <- R6::R6Class("ReportManager", # nolint: object_name_linter
       }
     },
 
+    #' Names of the `teal.reporter` card files (`file<hex>.rds`) in a report directory
+    list_card_files = function(path) {
+      list.files(path, pattern = "^file[0-9a-f]+\\.rds$", full.names = FALSE)
+    },
+
+    #' Read a saved report from `report_dir` into `reporter`
+    #' Reads once more on failure: another session saving the same report may have just
+    #' deleted the card files that the `Report.json` read first still pointed to.
+    read_report_dir = function(reporter, report_dir) {
+      read_once <- function() {
+        report_id <- jsonlite::read_json(file.path(report_dir, "Report.json"))$id
+        reporter$set_id(as.character(report_id))
+        reporter$from_jsondir(report_dir)
+      }
+      tryCatch(read_once(), error = function(e) read_once())
+      invisible(reporter)
+    },
+
     #' Card file names referenced by a `Report.json`
     #' @return `character` of file names, or `NULL` if the file cannot be read or any card
     #' entry lacks a valid `path` (e.g. reports saved in an older format).
@@ -804,14 +851,14 @@ ReportManager <- R6::R6Class("ReportManager", # nolint: object_name_linter
     #' @description
     #' `teal.reporter` writes each card to a new `tempfile()`-named file (`file<hex>.rds`) on every
     #' save. Only files with that name pattern that the current `Report.json` does not reference are
-    #' removed; any other file is kept. Nothing is removed if `Report.json` cannot be parsed.
-    cleanup_orphaned_rds = function(path) {
+    #' removed, and only among `candidates`; any other file is kept. Nothing is removed if
+    #' `Report.json` cannot be parsed.
+    cleanup_orphaned_rds = function(path, candidates = private$list_card_files(path)) {
       referenced <- private$referenced_card_files(file.path(path, "Report.json"))
       if (is.null(referenced)) {
         return(invisible(NULL))
       }
-      card_files <- list.files(path, pattern = "^file[0-9a-f]+\\.rds$", full.names = FALSE)
-      orphans <- setdiff(card_files, referenced)
+      orphans <- setdiff(intersect(candidates, private$list_card_files(path)), referenced)
       if (length(orphans) > 0) file.remove(file.path(path, orphans))
       invisible(NULL)
     },
