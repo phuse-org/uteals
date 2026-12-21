@@ -57,11 +57,13 @@ Imports:
 Suggests:
   forcats,
   knitr,
+  png,
   rAccess,
   rmarkdown,
   teal.data,
   teal.modules.general,
-  teal.transform
+  teal.transform,
+  teal.widgets
 VignetteBuilder: knitr
 Config/Needs/website: insightsengineering/nesttemplate
 Config/roxygen2/version: 8.1.2

@@ -1,5 +1,6 @@
 # Version 0.0.6.9000
 
+- Added `gridify_decorator()`: a `teal_transform_module` that places plot and table outputs into a `gridify` layout, with inputs for the layout's text cells and a configurable watermark (text, rotation, font size, colour, opacity, repeats). Tables decorated this way are shown in `teal` table outputs as an image and can be downloaded as PDF (#53).
 - Added `input_visibility_transformator()`: a `teal_transform_module` that auto-discovers Shiny inputs in a module's encoding panel and provides per-input visibility toggles with Show all / Hide all controls.
 
 # Version 0.0.6
