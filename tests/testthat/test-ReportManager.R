@@ -325,7 +325,7 @@ testthat::test_that("save cleanup keeps .rds files that are not teal.reporter ca
 
 # Report.json in an unexpected format -----------------------------------
 
-write_report_json_without_paths <- function(reports_path, report_title) {
+write_json_without_paths <- function(reports_path, report_title) {
   report_dir <- file.path(reports_path, report_title)
   dir.create(report_dir, recursive = TRUE)
   saveRDS("card", file.path(report_dir, "file0abc123.rds"))
@@ -339,7 +339,7 @@ write_report_json_without_paths <- function(reports_path, report_title) {
 
 testthat::test_that("list_reports works when a card in Report.json has no path", {
   tmp <- withr::local_tempdir()
-  write_report_json_without_paths(tmp, "legacy")
+  write_json_without_paths(tmp, "legacy")
 
   rm <- make_rm(tmp)
   result <- shiny::isolate(rm$list_reports())
@@ -350,7 +350,7 @@ testthat::test_that("list_reports works when a card in Report.json has no path",
 
 testthat::test_that("orphan cleanup removes nothing when a card in Report.json has no path", {
   tmp <- withr::local_tempdir()
-  report_dir <- write_report_json_without_paths(tmp, "legacy")
+  report_dir <- write_json_without_paths(tmp, "legacy")
   rm <- make_rm(tmp)
 
   rm$.__enclos_env__$private$cleanup_orphaned_rds(report_dir)
