@@ -43,6 +43,11 @@ ReportManager <- R6::R6Class("ReportManager", # nolint: object_name_linter
         dir.create(reports_path)
       }
       self$session <- session
+      private$.lock_token <- if (!is.null(session$token)) {
+        as.character(session$token)
+      } else {
+        paste(Sys.getpid(), format(Sys.time(), "%Y%m%d%H%M%OS6"), basename(tempfile("")), sep = "-")
+      }
       self$available_reports <- shiny::reactiveVal(list())
       self$current_report_title <- shiny::reactiveVal(NULL)
       self$read_only_mode <- shiny::reactiveVal(FALSE)
@@ -71,13 +76,8 @@ ReportManager <- R6::R6Class("ReportManager", # nolint: object_name_linter
         )
       } else {
         lockfiles <- vapply(reports, function(x) {
-          report_lockfile <- file.path(self$get_abs_report_path(x), ".lockfile.rds")
-          if (file.exists(report_lockfile)) {
-            val <- readRDS(report_lockfile)
-            if (is.null(val)) NA_character_ else as.character(val)
-          } else {
-            NA_character_
-          }
+          lock <- private$read_lock(x)
+          if (is.null(lock) || is.na(lock$user)) NA_character_ else lock$user
         }, FUN.VALUE = character(1), USE.NAMES = FALSE)
 
         created_by <- vapply(reports, function(x) {
@@ -210,11 +210,11 @@ ReportManager <- R6::R6Class("ReportManager", # nolint: object_name_linter
         {
           report_id <- jsonlite::read_json(file.path(report_dir, "Report.json"))$id
 
-          private$.loading_in_progress <- TRUE
-          on.exit(private$.loading_in_progress <- FALSE, add = TRUE)
-
           reporter$set_id(as.character(report_id))
           reporter$from_jsondir(report_dir)
+          # Remember what was just loaded so that the auto-save observer, which runs on a later
+          # reactive flush, can skip re-saving content that is already on disk.
+          private$.loaded_cards <- shiny::isolate(reporter$get_cards())
 
           # Only update state if loading succeeded
           if (!skip_lock) {
@@ -332,28 +332,57 @@ ReportManager <- R6::R6Class("ReportManager", # nolint: object_name_linter
     #' @param verbose (boolean) Whether to show notification on locked report or not
     #' @param message_type (character) `shiny::showNotification's` type argument
     #'
-    #' @return logical(1) TRUE if locked by another user, FALSE if unlocked or locked by me
+    #' @return logical(1) TRUE if locked by another user or session, FALSE if unlocked or locked by this session
     is_locked_by_other = function(report_title, verbose = TRUE, message_type = "error") {
-      if (!is.null(self$my_locked_report) && self$my_locked_report == report_title) {
+      status <- self$lock_status(report_title)
+      if (status %in% c("none", "mine")) {
         return(FALSE)
       }
-      lockfile_path <- private$get_metadata_path(report_title, ".lockfile.rds")
-      if (file.exists(lockfile_path)) {
-        lockfile <- readRDS(lockfile_path)
-        # If the lock belongs to the current user (e.g. stale lock after crash), reclaim it
-        if (identical(as.character(lockfile), private$get_user_name())) {
-          self$my_locked_report <- report_title
-          return(FALSE)
-        }
-        if (verbose) {
-          showNotification(paste(
-            "This report is locked by:", lockfile,
+      if (verbose) {
+        msg <- if (status == "same_user") {
+          paste(
+            "This report is locked by you in another session.",
+            "Release that lock from the report list to edit it here."
+          )
+        } else {
+          paste(
+            "This report is locked by:", private$read_lock(report_title)$user,
             "Cannot save or delete report until unlocked."
-          ), type = message_type)
+          )
         }
-        return(TRUE)
+        showNotification(msg, type = message_type)
       }
-      FALSE
+      TRUE
+    },
+
+    #' Get the lock status of a report from the point of view of this session
+    #' @description
+    #' Lock ownership is decided by a per-session token stored in the lock file, so two
+    #' sessions of the same user (or of different users sharing a fallback user name)
+    #' do not share a lock. Lock files written by older versions only hold a user name;
+    #' those count as this session's lock only if this session recorded taking it.
+    #' This method does not change any state.
+    #' @param report_title (`character`) Title of the report.
+    #' @return `character(1)`: `"none"` if the report is not locked, `"mine"` if this session
+    #' holds the lock, `"same_user"` if another session of the current user holds it
+    #' (for example a crashed or still open tab), `"other"` otherwise.
+    lock_status = function(report_title) {
+      lock <- private$read_lock(report_title)
+      if (is.null(lock)) {
+        return("none")
+      }
+      is_mine <- if (!is.na(lock$token)) {
+        identical(lock$token, private$.lock_token)
+      } else {
+        identical(self$my_locked_report, report_title)
+      }
+      if (is_mine) {
+        "mine"
+      } else if (identical(lock$user, private$get_user_name())) {
+        "same_user"
+      } else {
+        "other"
+      }
     },
 
     #' Rename report
@@ -433,9 +462,14 @@ ReportManager <- R6::R6Class("ReportManager", # nolint: object_name_linter
     auto_save_observer = function(reporter) {
       shiny::observeEvent(reporter$get_cards(),
         {
-          cards_count <- length(reporter$get_cards())
+          cards <- reporter$get_cards()
+          cards_count <- length(cards)
           current_title <- self$current_report_title()
           is_read_only <- self$read_only_mode()
+
+          # The first change after a load is the load itself: its content is already on disk.
+          just_loaded <- !is.null(private$.loaded_cards) && identical(cards, private$.loaded_cards)
+          private$.loaded_cards <- NULL
 
           # If no current title but cards exist, trigger new report modal
           if (is.null(current_title) && cards_count > 0) {
@@ -453,7 +487,7 @@ ReportManager <- R6::R6Class("ReportManager", # nolint: object_name_linter
 
           # Auto-save only if report already exists, not in read-only mode, and not locked by others
           if (!is.null(current_title) && cards_count > 0 && !is_read_only &&
-            !self$is_loading() &&
+            !just_loaded &&
             !self$is_locked_by_other(current_title, verbose = FALSE)) {
             # Guard against external uploads overwriting the active report:
             # If the reporter's ID no longer matches the current report title,
@@ -482,7 +516,7 @@ ReportManager <- R6::R6Class("ReportManager", # nolint: object_name_linter
     #' @param report_title (character) Title of the report to unlock
     unlock_report_public = function(report_title) {
       if (self$is_locked_by_other(report_title, verbose = FALSE)) {
-        private$unlock_report(report_title)
+        private$unlock_report(report_title, force = TRUE)
         self$list_reports()
         showNotification(paste("Unlocked report:", report_title), type = "message")
       } else {
@@ -497,9 +531,10 @@ ReportManager <- R6::R6Class("ReportManager", # nolint: object_name_linter
         report_title <- self$current_report_title()
       }
 
-      if (!is.null(report_title) && !is.null(self$my_locked_report) &&
-        self$my_locked_report == report_title) {
-        private$unlock_report(report_title)
+      # The current user may release a lock held by this session, or one of their own locks
+      # left by another session (another tab, or a session that ended without cleanup).
+      if (!is.null(report_title) && self$lock_status(report_title) %in% c("mine", "same_user")) {
+        private$unlock_report(report_title, force = TRUE)
         self$list_reports()
         showNotification(paste("Released lock on report:", report_title, "(now read-only)"), type = "message")
       } else {
@@ -587,12 +622,6 @@ ReportManager <- R6::R6Class("ReportManager", # nolint: object_name_linter
       written
     },
 
-    #' Check whether a report load is currently in progress
-    #' @return `logical(1)`
-    is_loading = function() {
-      isTRUE(private$.loading_in_progress)
-    },
-
     #' Get the on-disk size of a report's current card files in bytes
     #' @description
     #' Sums the file sizes of only the `.rds` files currently referenced by
@@ -606,16 +635,12 @@ ReportManager <- R6::R6Class("ReportManager", # nolint: object_name_linter
       if (!file.exists(json_path)) {
         return(0)
       }
-      report_json <- tryCatch(jsonlite::read_json(json_path), error = function(e) NULL)
-      if (is.null(report_json) || length(report_json$cards) == 0) {
+      referenced <- private$referenced_card_files(json_path)
+      if (length(referenced) == 0) {
         return(0)
       }
-      referenced <- vapply(report_json$cards, function(card) card$path, character(1))
-      sum(vapply(
-        file.path(report_dir, referenced),
-        function(f) if (file.exists(f)) file.size(f) else 0,
-        numeric(1)
-      ))
+      sizes <- file.size(file.path(report_dir, referenced))
+      sum(sizes, na.rm = TRUE)
     },
 
     #' Re-build reports
@@ -684,15 +709,35 @@ ReportManager <- R6::R6Class("ReportManager", # nolint: object_name_linter
     }
   ),
   private = list(
-    #' Flag that is TRUE while a report is being loaded.
-    #' Suppresses auto-save during load.
-    .loading_in_progress = FALSE,
+    #' Cards as they were right after the last `load_report()`, or `NULL`.
+    #' Lets the auto-save observer skip the save that the load itself triggers.
+    .loaded_cards = NULL,
+
+    #' Token identifying this session in lockfiles.
+    .lock_token = NULL,
+
+    #' Read a report's lockfile
+    #' @return `NULL` if the report is not locked, otherwise a list with `user` and `token`
+    #' (`token` is `NA` for lockfiles written by older versions, which stored only the user name).
+    read_lock = function(report_title) {
+      lockfile_path <- private$get_metadata_path(report_title, ".lockfile.rds")
+      if (!file.exists(lockfile_path)) {
+        return(NULL)
+      }
+      val <- tryCatch(readRDS(lockfile_path), error = function(e) NULL)
+      as_string <- function(x) if (length(x) == 1 && !is.na(x)) as.character(x) else NA_character_
+      if (is.list(val)) {
+        list(user = as_string(val$user), token = as_string(val$token))
+      } else {
+        list(user = as_string(val), token = NA_character_)
+      }
+    },
 
     #' Get current user name
     get_user_name = function() {
-      user_name <- ifelse(interactive(), Sys.getenv("USER"), self$session$user)
-      if (is.null(user_name) || user_name == "") user_name <- "Current User"
-      user_name
+      user_name <- if (interactive()) Sys.getenv("USER") else self$session$user
+      if (length(user_name) != 1 || is.na(user_name) || user_name == "") user_name <- "Current User"
+      as.character(user_name)
     },
 
     #' Get metadata file path
@@ -705,18 +750,27 @@ ReportManager <- R6::R6Class("ReportManager", # nolint: object_name_linter
       if (!self$is_locked_by_other(report_title)) {
         self$my_locked_report <- report_title
         saveRDS(
-          object = private$get_user_name(),
+          object = list(user = private$get_user_name(), token = private$.lock_token),
           file = private$get_metadata_path(report_title, ".lockfile.rds")
         )
       }
     },
 
     #' Unlock report
-    unlock_report = function(report_title) {
-      if (!is.null(report_title) && dir.exists(self$get_abs_report_path(report_title))) {
-        file.remove(private$get_metadata_path(report_title, ".lockfile.rds"))
+    #' Removes the lockfile only if this session holds the lock, or if `force` is `TRUE`
+    #' (an explicit unlock or release requested by the user).
+    unlock_report = function(report_title, force = FALSE) {
+      if (is.null(report_title)) {
+        return(invisible(NULL))
+      }
+      lockfile_path <- private$get_metadata_path(report_title, ".lockfile.rds")
+      if (file.exists(lockfile_path) && (force || self$lock_status(report_title) == "mine")) {
+        file.remove(lockfile_path)
+      }
+      if (identical(self$my_locked_report, report_title)) {
         self$my_locked_report <- NULL
       }
+      invisible(NULL)
     },
 
     #' Save creator information
@@ -727,19 +781,37 @@ ReportManager <- R6::R6Class("ReportManager", # nolint: object_name_linter
       }
     },
 
-    #' Remove .rds files in `path` that are not referenced by Report.json
-    cleanup_orphaned_rds = function(path) {
-      json_path <- file.path(path, "Report.json")
+    #' Card file names referenced by a `Report.json`
+    #' @return `character` of file names, or `NULL` if the file cannot be read or any card
+    #' entry lacks a valid `path` (e.g. reports saved in an older format).
+    referenced_card_files = function(json_path) {
       if (!file.exists(json_path)) {
-        return(invisible(NULL))
+        return(NULL)
       }
       report_json <- tryCatch(jsonlite::read_json(json_path), error = function(e) NULL)
       if (is.null(report_json)) {
+        return(NULL)
+      }
+      paths <- lapply(report_json$cards, function(card) if (is.list(card)) card$path else NULL)
+      is_valid <- vapply(paths, function(x) is.character(x) && length(x) == 1 && nzchar(x), logical(1))
+      if (!all(is_valid)) {
+        return(NULL)
+      }
+      as.character(unlist(paths, use.names = FALSE))
+    },
+
+    #' Remove card files in `path` left over from previous saves
+    #' @description
+    #' `teal.reporter` writes each card to a new `tempfile()`-named file (`file<hex>.rds`) on every
+    #' save. Only files with that name pattern that the current `Report.json` does not reference are
+    #' removed; any other file is kept. Nothing is removed if `Report.json` cannot be parsed.
+    cleanup_orphaned_rds = function(path) {
+      referenced <- private$referenced_card_files(file.path(path, "Report.json"))
+      if (is.null(referenced)) {
         return(invisible(NULL))
       }
-      referenced <- vapply(report_json$cards, function(card) card$path, character(1))
-      all_rds <- list.files(path, pattern = "\\.rds$", full.names = FALSE)
-      orphans <- setdiff(all_rds, c(referenced, "code.rds"))
+      card_files <- list.files(path, pattern = "^file[0-9a-f]+\\.rds$", full.names = FALSE)
+      orphans <- setdiff(card_files, referenced)
       if (length(orphans) > 0) file.remove(file.path(path, orphans))
       invisible(NULL)
     },
