@@ -1,0 +1,67 @@
+Package: uteals
+Title: Shared Utilities to Extend the 'teal' Modules
+Language: en-US
+Version: 0.0.6.9000
+Date: 2026-10-14
+URL: https://github.com/phuse-org/uteals
+Authors@R:
+    c(
+      person("Nadia", "Abraham", , "NAbraha5@ITS.JNJ.com", role = "aut"),
+      person("Chanchal", "Bhalla", , "CBhalla@ITS.JNJ.com", role = "aut"),
+      person("Peyman", "Eshghi", , "peymaan.es@gmail.com", role = c("aut", "cre")),
+      person("Pranith", "Gourisetty", , "PGourise@ITS.JNJ.com", role = "aut"),
+      person("Sohan", "Lal", , "SLal8@ITS.JNJ.com", role = "aut"),
+      person("Przemyslaw", "Posiadala", , "PPosiada@ITS.JNJ.com", role = "aut"),
+      person("Alina", "Tselinina", , "ATselini@ITS.JNJ.com", role = "aut"),
+      person("Konrad", "Pagacz", , "konrad.pagacz@gmail.com", role = c("aut")),
+      person(given = "PHUSE",  role = "cph")
+    )
+Description: Provides decorators, transformators, and utility functions
+    to extend the 'teal' framework for interactive data analysis
+    applications. Implements methods for data visualization enhancement,
+    statistical data transformations, and workflow integration tools.
+    Designed to support clinical and pharmaceutical research workflows
+    within the 'teal' ecosystem through modular and reusable components.
+License: MIT + file LICENSE
+Encoding: UTF-8
+Roxygen: list(markdown = TRUE)
+Depends:
+  R (>= 4.1.0)
+Imports:
+  DT,
+  R6,
+  checkmate,
+  cowplot,
+  dplyr,
+  formatters,
+  ggplot2,
+  ggplotify,
+  gridify,
+  jsonlite,
+  junco,
+  methods,
+  openxlsx,
+  patchwork,
+  rlang,
+  rtables,
+  shiny (>= 1.11.0),
+  shinyWidgets,
+  shinyjs,
+  teal,
+  teal.code,
+  teal.modules.clinical,
+  teal.reporter,
+  tern,
+  yaml,
+  zip
+Suggests:
+  forcats,
+  knitr,
+  rAccess,
+  rmarkdown,
+  teal.data,
+  teal.modules.general,
+  teal.transform
+VignetteBuilder: knitr
+Config/Needs/website: insightsengineering/nesttemplate
+Config/roxygen2/version: 8.1.1

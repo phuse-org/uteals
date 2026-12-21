@@ -1,0 +1,13 @@
+^renv$
+^renv\.lock$
+^LICENSE\.md$
+^\.lintr
+^docs/
+^\_pkgdown\.yml
+^.*\.Rproj$
+^\.Rproj\.user$
+^_pkgdown\.yml$
+^docs$
+^pkgdown$
+^\.github$
+^_HEXAGON_DESIGN_CONTEST\.md$
