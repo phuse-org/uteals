@@ -293,7 +293,8 @@ This method does not change any state.
   \subsection{Returns}{
     \code{character(1)}: \code{"none"} if the report is not locked, \code{"mine"} if this session
 holds the lock, \code{"same_user"} if another session of the current user holds it
-(for example a crashed or still open tab), \code{"other"} otherwise.
+(for example a crashed or still open tab), \code{"other"} otherwise. Without an authenticated
+user name, locks of other sessions are always \code{"other"}.
 Rename report
   }
 }
