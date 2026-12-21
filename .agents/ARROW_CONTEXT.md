@@ -19,9 +19,10 @@ backed by Parquet files, combined with two additional memory optimisations:
    `register_arrow_select_columns()`. Arrow reads only those columns from the
    Parquet file, so collected data is narrower than the full dataset.
 
-3. **Eviction** — `evict_arrow_transformator()` releases collected data from
-   memory after a configurable period of inactivity. When the user returns to a
-   tab, data is re-collected from Parquet automatically.
+3. **Eviction** — passing `evict_after_minutes` to
+   `collect_arrow_transformator()` releases collected data from memory after a
+   configurable period of inactivity. When the user returns to a tab, data is
+   re-collected from Parquet automatically.
 
 **Goal**: Demonstrate to stakeholders that this architecture is viable for
 production Teal apps on Posit Connect, with quantified memory savings that update
@@ -44,11 +45,21 @@ live as the demo is explored.
 
 ---
 
-## Architecture — Option C (Transformator approach)
+## Architecture — Filter pushdown + Transformator collect/evict
 
-Rather than subclassing `teal.slice` internals, this POC uses the standard
-`teal_transform_module` extension point. All Arrow logic lives in composable
-transformators that sit in each module's `transformators` list.
+This POC pairs two components:
+
+- **Filter pushdown (`ArrowFilteredDataset` / `ArrowFilterStates`)** —
+  registered via `S3method(teal.slice::init_filtered_dataset, ...)` for Arrow
+  `Table` and `Dataset` objects. Filter predicates are pushed down via
+  `dplyr::filter()` before collection; unsupported filter expressions fail
+  loudly instead of returning unfiltered data.
+- **Lazy collect, column pushdown, and eviction (`collect_arrow_transformator`)** —
+  a `teal_transform_module` placed first in each module's `transformators` list.
+  It collects only the requested datasets, pushes registered column selections
+  (plus `teal.data::join_keys()`) down to Parquet using base R `|>`, accepts a
+  session-scoped `on_collect` callback, and optionally evicts collected data
+  after `evict_after_minutes` of inactivity by invalidating its own reactive.
 
 ### Data loading
 
@@ -74,35 +85,36 @@ On first render it:
 3. Generates and evaluates `dataset %>% dplyr::select(any_of(cols)) %>% dplyr::collect()`
    via `teal.code::eval_code()` — Arrow reads only the registered columns from
    the Parquet file (column pushdown)
-4. Fires registered callbacks with dataset name, row count, and MB so the RAM
-   panel updates reactively
+4. Fires the session-scoped `on_collect(name, nrow, mb)` callback so the RAM
+   panel updates reactively (without global cross-session state)
 
 ```r
 transformators = list(
-  collect_arrow_transformator(c("ADSL", "ADAE")),
-  adae_wrangle_transformator(),
-  evict_arrow_transformator(datasets = c("ADSL", "ADAE"), evict_after_minutes = 1)
+  collect_arrow_transformator(
+    datasets = c("ADSL", "ADAE"),
+    on_collect = on_collect_cb,
+    evict_after_minutes = 1
+  ),
+  adae_wrangle_transformator()
 )
 ```
 
-### evict_arrow_transformator
+### Eviction (built into `collect_arrow_transformator`)
 
-A `teal_transform_module` placed last in each module's `transformators` list.
-Uses `invalidateLater` to poll every `poll_interval_seconds`. When
-`evict_after_minutes` of inactivity is detected:
+When `evict_after_minutes` is provided, `collect_arrow_transformator()` polls
+every `poll_interval_seconds`. When inactivity is detected:
 
-1. Resets `last_viewed` to `NULL` and increments an `invalidate_token`
-2. Calls `gc()` to reclaim memory immediately
-3. Fires eviction callbacks with `mb = 0` so the RAM panel updates downward
-4. The data reactive invalidates — because the tab is hidden, Shiny suspends it
-   and the collected data.frames are dereferenced and freed
+1. Resets `last_collected` to `NULL` and increments an internal `evict_token`
+2. Invalidates `collect_arrow_transformator()`'s own reactive so Shiny clears
+   the cached collected `data.frame`s (`.value <<- NULL`) and cascades
+   invalidation downstream; because the tab is hidden, it is not re-run until
+   the next visit
+3. Calls `gc(verbose = FALSE)` to reclaim memory immediately
+4. Fires the session-scoped `on_collect(name, 0L, 0)` callback so the RAM panel
+   updates downward
 
-On next visit the reactive re-runs, `collect_arrow_transformator` re-collects
-from Parquet, and the eviction timer resets.
-
-The eviction logic is fully decoupled from the data reactive via a separate
-`invalidate_token` reactiveVal — this prevents the race condition where
-eviction and data re-collection fight in the same flush cycle.
+On next visit the reactive re-runs, re-collects from Parquet, and resets the
+inactivity timer.
 
 ### Column pushdown
 
@@ -147,19 +159,23 @@ whenever a dataset is collected or evicted, driving all reactive outputs.
 
 ## Key design decisions
 
-**Why transformators not teal.slice subclassing?**
-The transformator approach requires no changes to teal internals, no
-`getFromNamespace` coupling, and no risk of breaking with teal upgrades. It is
-the officially supported extension point. The tradeoff is that teal's filter
-panel operates on the full Arrow dataset (schema only) rather than on collected
-data — filter counts are not available until after first collect.
+**Why keep eviction inside `collect_arrow_transformator()`?**
+A separate downstream transformator cannot invalidate the upstream reactive
+that caches the collected `data.frame`s. Incrementing `evict_token` inside
+`collect_arrow_transformator()` itself clears Shiny's cached value so memory is
+actually reclaimed and revisited tabs re-collect from Parquet.
 
-**Why a separate invalidate_token for eviction?**
-Taking a direct dependency on the eviction poll reactive inside the data
-reactive caused a race condition: when the tab was visible and eviction fired,
-the reactive would immediately re-run and fight with the observer resetting
-`last_viewed`. Decoupling via an integer token that increments exactly once per
-eviction event eliminates this entirely.
+**Why session-scoped `on_collect` instead of a package-level callback env?**
+A package-level environment is shared across all concurrent users in one Posit
+Connect R worker, causing cross-session overwrites and memory leaks. Passing
+`on_collect` (reading `shiny::getDefaultReactiveDomain()$userData`) keeps
+callbacks strictly per session.
+
+**Why `ArrowFilteredDataset` + transformators together?**
+`ArrowFilteredDataset` / `ArrowFilterStates` handle filter-panel predicate
+pushdown before collection, while `collect_arrow_transformator()` owns lazy
+collection, column pushdown (preserving `join_keys`), `select`/`collect` in
+Show R Code, and eviction.
 
 **Why global column registration not per-module?**
 The transformator receives `data()` which already contains the Arrow dataset.
@@ -173,9 +189,9 @@ sharing that dataset.
 
 | File | Purpose |
 |------|---------|
-| `R/collect_arrow_transformator.R` | `collect_arrow_transformator()` — collects Arrow datasets with column pushdown |
-| `R/evict_arrow_transformator.R` | `evict_arrow_transformator()` — evicts collected data after inactivity |
-| `R/uteals.R` | Package envs, S3 methods, `register_arrow_select_columns()`, `register_arrow_collect_callback()` |
+| `R/arrow_filtered_dataset.R` | `ArrowFilteredDataset` + `teal.slice::init_filtered_dataset` S3 methods for predicate pushdown |
+| `R/arrow_filter_states.R` | `ArrowFilterStates` — builds filter UI per column from Arrow |
+| `R/collect_arrow_transformator.R` | `collect_arrow_transformator()`, `.arrow_select_columns`, and `register_arrow_select_columns()` — lazy collect, column pushdown (with `join_keys`), and built-in eviction |
 | `space-app-demo/app.R` | App entry point — RDS benchmark, Arrow startup, column registrations, UI/server |
 | `space-app-demo/data_processing/create_teal_data.R` | `teal_data()` constructor with 6 `open_dataset()` calls |
 | `space-app-demo/mods/mods.R` | All 7 teal modules with transformator lists |

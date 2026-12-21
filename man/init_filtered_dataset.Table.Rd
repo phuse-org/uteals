@@ -5,7 +5,7 @@
 \alias{init_filtered_dataset.Dataset}
 \title{S3 dispatch hooks for \code{teal.slice::init_filtered_dataset}}
 \usage{
-init_filtered_dataset.Table(
+\method{init_filtered_dataset}{Table}(
   dataset,
   dataname,
   keys = character(0),
@@ -15,7 +15,7 @@ init_filtered_dataset.Table(
   label = attr(dataset, "label", exact = TRUE)
 )
 
-init_filtered_dataset.Dataset(
+\method{init_filtered_dataset}{Dataset}(
   dataset,
   dataname,
   keys = character(0),

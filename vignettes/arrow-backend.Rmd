@@ -13,90 +13,70 @@ knitr::opts_chunk$set(collapse = TRUE, comment = "#>", eval = FALSE)
 
 ## The problem
 
-A typical teal app loads every ADaM dataset into R memory at startup, regardless
-of which modules the user visits or which filters they apply. On a shared Posit
-Connect server with many concurrent users, this adds up quickly — most of that
-memory is idle most of the time.
+A typical `teal` app loads every ADaM dataset into R memory at startup,
+regardless of which modules a user visits or which filters they apply. On a
+shared Posit Connect server with many concurrent users, most of that memory sits
+idle most of the time.
 
-## How uteals solves it
+## How `uteals` solves it
 
 `uteals` keeps datasets in [Apache Parquet](https://parquet.apache.org/) files
 on disk and uses [Arrow](https://arrow.apache.org/docs/r/) to read only what is
 needed, when it is needed:
 
-- **At startup** — just the column names and types (~1 KB per dataset)
-- **When a filter is applied** — only the matching rows are read from disk
-- **When a module renders** — only the columns that module needs enter R memory
+- **At startup** — `arrow::open_dataset()` loads only column names and types
+  (~1 KB per dataset).
+- **When a filter is applied** — `ArrowFilteredDataset` pushes predicates from
+  the `teal` filter panel directly to Arrow via `dplyr::filter()` before
+  collection.
+- **When a module renders** — `collect_arrow_transformator()` collects only
+  the datasets that module declares, prunes columns registered via
+  `register_arrow_select_columns()` (retaining `teal.data::join_keys()`
+  automatically), and optionally evicts collected `data.frame`s after
+  inactivity.
 
-The module still receives a plain `data.frame`. Nothing in the existing teal
-module ecosystem needs to change.
+Modules still receive plain `data.frame`s, so existing `teal` module code does
+not change.
 
-```
+```text
 Standard teal:
-  app start → entire dataset in RAM → filter → filtered copy in RAM → module
+  app start -> entire dataset in RAM -> filter -> filtered copy in RAM -> module
 
 uteals Arrow:
-  app start → schema only (~1 KB)
-            → filter applied → Arrow reads matching rows from disk
-            → only needed columns pulled into RAM
-            → small data.frame → module renders as normal
+  app start -> schema only (~1 KB)
+            -> filter applied -> ArrowFilteredDataset pushes predicates
+            -> module opens -> collect_arrow_transformator() prunes columns & collects
+            -> small data.frame -> module renders as normal
+            -> idle timeout (optional) -> reactive invalidated & gc() frees RAM
 ```
 
-**Benchmark** (50k subjects, ADSL + ADAE, SAFFL == "Y" filter active):
+## Setup
 
-| | Standard teal | uteals Arrow |
-|---|---|---|
-| Peak R memory | 135.8 MB | 13.2 MB |
-| Memory saving | — | **90% reduction** |
+### Step 1: Convert datasets to Parquet
 
----
-
-## Step 1: Convert datasets to Parquet
-
-Parquet is a columnar file format — it stores each column separately, which
-means Arrow can read only the columns you need without touching the rest.
-
-If your datasets are currently SAS `.sas7bdat` files or R `data.frame` objects,
-convert them once:
+Parquet stores each column separately, so Arrow can read only the requested
+columns without touching the rest of the file. Convert existing datasets once:
 
 ```{r convert}
 library(arrow)
 
-# From a data.frame
+# From data.frame objects
 arrow::write_parquet(adsl, "adsl.parquet")
 arrow::write_parquet(adae, "adae.parquet")
 
-# From SAS (requires haven)
+# From SAS files (requires haven)
 arrow::write_parquet(haven::read_sas("adsl.sas7bdat"), "adsl.parquet")
-arrow::write_parquet(haven::read_sas("adae.sas7bdat"),  "adae.parquet")
+arrow::write_parquet(haven::read_sas("adae.sas7bdat"), "adae.parquet")
 ```
 
-This is a one-time step. The Parquet files can be stored alongside your app or
-on a shared network path.
+### Step 2: Load datasets with `arrow::open_dataset()`
 
----
+Replace `read.csv()` / `readRDS()` / `haven::read_sas()` inside `teal_data()`
+with `arrow::open_dataset()`:
 
-## Step 2: Load datasets with open_dataset()
-
-Replace your existing `teal_data()` data loading with `arrow::open_dataset()`.
-This reads only the schema — no data enters R memory at this point.
-
-**Before (standard teal):**
-
-```{r before}
+```{r load}
 library(teal)
-
-td <- teal_data() |>
-  within({
-    ADSL <- read.csv("adsl.csv")
-    ADAE <- read.csv("adae.csv")
-  })
-```
-
-**After (uteals Arrow):**
-
-```{r after}
-library(teal)
+library(teal.data)
 library(uteals)
 library(arrow)
 
@@ -112,16 +92,14 @@ td <- teal_data() |>
   )
 ```
 
-The `within()` pattern passes the file paths as parameters so that teal's
-reproducibility mechanism (Show R Code) can record them correctly.
+Passing paths as parameters to `within()` keeps `teal`'s Show R Code
+reproducible.
 
----
+### Step 3: Register needed columns
 
-## Step 3: Register which columns each module needs
-
-Parquet's columnar format means unregistered columns are never read from disk.
-Call `register_arrow_select_columns()` once before `shinyApp()` runs, listing
-every column any module will need for that dataset.
+Call `register_arrow_select_columns()` once before launching the app, listing
+the columns used by your modules for each dataset. Join keys registered via
+`teal.data::join_keys()` are kept automatically.
 
 ```{r register}
 register_arrow_select_columns("ADSL", c(
@@ -136,14 +114,11 @@ register_arrow_select_columns("ADAE", c(
 ))
 ```
 
-Key columns (join keys) are always retained automatically — you do not need to
-include them explicitly, though it does no harm to do so.
+### Step 4: Attach `collect_arrow_transformator()` to modules
 
----
-
-## Step 4: Everything else stays the same
-
-Join keys, filter slices, modules — all unchanged:
+Place `collect_arrow_transformator()` first in each module's `transformators`
+list. Set `evict_after_minutes` to drop collected `data.frame`s after a period
+of inactivity; revisiting the tab re-collects from Parquet automatically.
 
 ```{r app}
 teal.data::join_keys(td) <- teal.data::join_keys(
@@ -153,71 +128,252 @@ teal.data::join_keys(td) <- teal.data::join_keys(
 )
 
 app <- teal::init(
-  data    = td,
+  data = td,
   modules = teal::modules(
     teal.modules.clinical::tm_t_summary(
-      label          = "Demographics",
-      dataname       = "ADSL",
-      arm_var        = choices_selected(c("ARM", "ACTARM"), "ARM"),
-      summarize_vars = choices_selected(c("SEX", "AGE", "AGEGR1", "RACE"), c("SEX", "AGE"))
+      label = "Demographics",
+      dataname = "ADSL",
+      arm_var = teal.transform::choices_selected(c("ARM", "ACTARM"), "ARM"),
+      summarize_vars = teal.transform::choices_selected(
+        c("SEX", "AGE", "AGEGR1", "RACE"),
+        c("SEX", "AGE")
+      ),
+      transformators = list(
+        collect_arrow_transformator(
+          datasets = "ADSL",
+          evict_after_minutes = 15
+        )
+      )
     ),
     teal.modules.clinical::tm_t_events(
-      label    = "Adverse Events",
+      label = "Adverse Events",
       dataname = "ADAE",
-      arm_var  = choices_selected(c("ARM", "ACTARM"), "ARM"),
-      hlt      = choices_selected(c("AEBODSYS", "AESOC"), "AEBODSYS"),
-      llt      = choices_selected(c("AEDECOD", "AETERM"), "AEDECOD")
+      arm_var = teal.transform::choices_selected(c("ARM", "ACTARM"), "ARM"),
+      hlt = teal.transform::choices_selected(c("AEBODSYS", "AESOC"), "AEBODSYS"),
+      llt = teal.transform::choices_selected(c("AEDECOD", "AETERM"), "AEDECOD"),
+      transformators = list(
+        collect_arrow_transformator(
+          datasets = c("ADSL", "ADAE"),
+          evict_after_minutes = 15
+        )
+      )
     )
   ),
-  filter = teal_slices(
-    teal_slice("ADSL", "SAFFL",  selected = "Y", title = "Safety Population"),
-    teal_slice("ADAE", "SAFFL",  selected = "Y", title = "Safety Population"),
-    teal_slice("ADAE", "TRTEMFL", selected = "Y", title = "Treatment-Emergent")
+  filter = teal::teal_slices(
+    teal::teal_slice("ADSL", "SAFFL", selected = "Y", title = "Safety Population"),
+    teal::teal_slice("ADAE", "SAFFL", selected = "Y", title = "Safety Population"),
+    teal::teal_slice("ADAE", "TRTEMFL", selected = "Y", title = "Treatment-Emergent")
   )
 )
 
 shiny::shinyApp(app$ui, app$server)
 ```
 
----
+## Minimal runnable demo app
 
-## Summary of changes
+The self-contained example below needs no external data files. It writes a
+small temporary Parquet dataset, opens it lazily with `arrow::open_dataset()`,
+and tracks collection and eviction events per Shiny session using
+`session$userData` (so concurrent users never overwrite each other's callbacks):
 
-| What | Standard teal | uteals Arrow |
-|------|--------------|--------------|
+```{r demo-app}
+library(shiny)
+library(teal)
+library(teal.data)
+library(arrow)
+library(uteals)
+
+tmp <- tempfile(fileext = ".parquet")
+arrow::write_parquet(
+  data.frame(
+    STUDYID = "DEMO",
+    USUBJID = sprintf("S-%03d", 1:100),
+    ARM = factor(rep(c("Placebo", "Active"), 50)),
+    SEX = sample(c("F", "M"), 100, replace = TRUE),
+    AGE = sample(60:85, 100, replace = TRUE),
+    SAFFL = sample(c("Y", "N"), 100, replace = TRUE, prob = c(0.8, 0.2)),
+    UNUSED = "drop me"
+  ),
+  tmp
+)
+
+register_arrow_select_columns("ADSL", c("ARM", "SEX", "AGE", "SAFFL"))
+
+td <- teal_data() |>
+  within(
+    {
+      library(arrow)
+      ADSL <- arrow::open_dataset(path)
+    },
+    path = tmp
+  )
+
+teal.data::join_keys(td) <- teal.data::join_keys(
+  teal.data::join_key("ADSL", "ADSL", c("STUDYID", "USUBJID"))
+)
+
+# Forward callback to the active Shiny session only.
+on_collect_cb <- function(nm, rows, mb) {
+  sess <- shiny::getDefaultReactiveDomain()
+  if (!is.null(sess) && is.function(sess$userData$on_arrow_collect)) {
+    sess$userData$on_arrow_collect(nm, rows, mb)
+  }
+}
+
+teal_app <- teal::init(
+  data = td,
+  modules = teal::modules(
+    teal::example_module(
+      label = "Arrow with transformator",
+      transformators = list(
+        collect_arrow_transformator(
+          datasets = "ADSL",
+          on_collect = on_collect_cb,
+          evict_after_minutes = 1
+        )
+      )
+    )
+  ),
+  filter = teal::teal_slices(
+    teal::teal_slice("ADSL", "SAFFL", selected = "Y")
+  )
+)
+
+ui <- shiny::fluidPage(
+  shiny::verbatimTextOutput("ram_log"),
+  teal_app$ui()
+)
+
+server <- function(input, output, session) {
+  log_rv <- shiny::reactiveVal("Waiting for first collect...")
+  session$userData$on_arrow_collect <- function(nm, rows, mb) {
+    log_rv(sprintf("%s: %d rows, %.3f MB", nm, rows, mb))
+  }
+
+  teal_app$server(input, output, session)
+  output$ram_log <- shiny::renderText(log_rv())
+}
+
+shiny::shinyApp(ui, server)
+```
+
+## Memory benchmark
+
+Measured with `arrow` 26.0.1.1 on R 4.5.2 using 50,000 `ADSL` subjects and
+2,000,000 `ADAE` rows with `SAFFL == "Y"` and `AESER == "Y"` filters active
+(Parquet on disk: `ADSL` 0.6 MB, `ADAE` 9.8 MB):
+
+| Flow | Time | Peak R memory | Notes |
+| --- | --- | --- | --- |
+| Standard (`read_parquet` + R filter) | 0.67 s (`0.43 s` read + `0.24 s` filter) | 135.8 MB | `ADSL` 6.6 MB + `ADAE` 115.2 MB + filtered copies |
+| Raw Arrow pushdown | 0.40 s (`open_dataset`: 0.0010 MB) | 13.2 MB | **122.5 MB saved (90% reduction)** |
+| End-to-end `uteals` | 0.75 s | 13.2 MB | `ADSL` 6.1 MB (`45,978 x 9`) + `ADAE` 7.1 MB (`92,340 x 6`); **90% reduction** |
+
+To reproduce the raw Arrow pushdown comparison locally (requires only `arrow`
+and `dplyr`):
+
+```{r benchmark}
+library(arrow)
+library(dplyr)
+
+set.seed(42)
+n_subj <- 50000L
+n_ae <- 2000000L
+
+adsl <- data.frame(
+  USUBJID = sprintf("SUBJ-%06d", seq_len(n_subj)),
+  ARM = sample(c("Placebo", "Low Dose", "High Dose"), n_subj, replace = TRUE),
+  SEX = sample(c("M", "F"), n_subj, replace = TRUE),
+  RACE = sample(c("WHITE", "BLACK OR AFRICAN AMERICAN", "ASIAN", "OTHER"), n_subj, replace = TRUE),
+  AGE = as.integer(runif(n_subj, 18, 85)),
+  SAFFL = sample(c("Y", "N"), n_subj, replace = TRUE, prob = c(0.92, 0.08)),
+  COUNTRY = sample(c("USA", "GBR", "DEU", "FRA", "JPN"), n_subj, replace = TRUE),
+  WEIGHTBL = round(rnorm(n_subj, 75, 15), 1),
+  HEIGHTBL = round(rnorm(n_subj, 170, 10), 1),
+  stringsAsFactors = FALSE
+)
+
+adae <- data.frame(
+  USUBJID = sample(adsl$USUBJID, n_ae, replace = TRUE),
+  AEDECOD = sample(paste0("AE_", seq_len(15)), n_ae, replace = TRUE),
+  AEBODSYS = sample(paste0("SOC_", seq_len(7)), n_ae, replace = TRUE),
+  AESER = sample(c("Y", "N"), n_ae, replace = TRUE, prob = c(0.05, 0.95)),
+  AESEV = sample(c("MILD", "MODERATE", "SEVERE"), n_ae, replace = TRUE, prob = c(0.6, 0.3, 0.1)),
+  SAFFL = sample(c("Y", "N"), n_ae, replace = TRUE, prob = c(0.92, 0.08)),
+  ASTDT = as.Date("2020-01-01") + sample(0:730, n_ae, replace = TRUE),
+  stringsAsFactors = FALSE
+)
+
+parquet_dir <- file.path(tempdir(), "uteals_arrow_benchmark")
+dir.create(parquet_dir, showWarnings = FALSE)
+adsl_path <- file.path(parquet_dir, "ADSL.parquet")
+adae_path <- file.path(parquet_dir, "ADAE.parquet")
+arrow::write_parquet(adsl, adsl_path)
+arrow::write_parquet(adae, adae_path)
+rm(adsl, adae)
+gc(verbose = FALSE)
+
+# Standard flow: read full datasets then filter in R
+adsl_full <- arrow::read_parquet(adsl_path)
+adae_full <- arrow::read_parquet(adae_path)
+adsl_std <- dplyr::filter(adsl_full, SAFFL == "Y")
+adae_std <- dplyr::filter(adae_full, SAFFL == "Y", AESER == "Y")
+peak_standard_mb <- as.numeric(
+  object.size(adsl_full) + object.size(adae_full) +
+    object.size(adsl_std) + object.size(adae_std)
+) / 1e6
+rm(adsl_full, adae_full, adsl_std, adae_std)
+gc(verbose = FALSE)
+
+# Arrow pushdown flow: filter and select before collecting
+adsl_arrow <- arrow::open_dataset(adsl_path) |>
+  dplyr::filter(SAFFL == "Y") |>
+  dplyr::collect()
+adae_arrow <- arrow::open_dataset(adae_path) |>
+  dplyr::filter(SAFFL == "Y", AESER == "Y") |>
+  dplyr::select(USUBJID, AEDECOD, AEBODSYS, AESER, AESEV, ASTDT) |>
+  dplyr::collect()
+peak_arrow_mb <- as.numeric(object.size(adsl_arrow) + object.size(adae_arrow)) / 1e6
+
+sprintf(
+  "Standard: %.1f MB | Arrow: %.1f MB | Saved: %.1f MB (%.0f%%)",
+  peak_standard_mb,
+  peak_arrow_mb,
+  peak_standard_mb - peak_arrow_mb,
+  100 * (peak_standard_mb - peak_arrow_mb) / peak_standard_mb
+)
+```
+
+## Summary
+
+| Aspect | Standard `teal` | `uteals` Arrow |
+| --- | --- | --- |
 | Data loading | `read.csv()` / `haven::read_sas()` | `arrow::open_dataset()` |
 | Memory at startup | Full dataset in RAM | Schema only (~1 KB) |
 | Memory per render | Full dataset in RAM | Filtered + pruned columns only |
-| Filter panel | Works on in-memory data.frame | Pushes predicates to Parquet |
-| Modules | Receive `data.frame` | Receive `data.frame` (unchanged) |
-| Show R Code | Filter predicates only | Filter + select + collect pipeline |
-| Bookmarking | Works | Works |
-| Module changes needed | — | None |
-
-The only code changes required are in the data loading section of your app.
-All modules, decorators, transformators, and teal infrastructure work without
-modification.
-
----
+| Filter panel | Works on in-memory `data.frame` | Pushes predicates to Arrow via `ArrowFilteredDataset` |
+| Eviction | Manual | Built into `collect_arrow_transformator(evict_after_minutes = ...)` |
+| Callbacks | N/A | Session-scoped `on_collect` (safe across concurrent users) |
+| Module changes needed | None | Add `collect_arrow_transformator()` to `transformators` |
 
 ## Backwards compatibility
 
-If you pass a regular `data.frame` instead of an Arrow dataset, uteals does
-nothing — standard teal behaviour applies. The Arrow path only activates when
-`open_dataset()` or `as_arrow_table()` objects are detected.
-
----
+Passing a regular `data.frame` instead of an Arrow object leaves standard
+`teal` behavior unchanged. The Arrow path activates only for Arrow `Table` and
+`Dataset` objects.
 
 ## Known limitations
 
-- **Column selections are global per dataset** — all modules sharing a dataset
-  share the same column set. Register the union of all columns needed across all
+- **Global column selections per dataset** — all modules sharing a dataset use
+  the same registered column vector. Register the union of columns needed across
   modules for that dataset.
-
-- **Cross-dataset subject filtering** — parent/join key filtering (e.g.
-  automatically filtering ADAE to only subjects in the ADSL safety population)
-  is not yet implemented. Apply such filters explicitly via `teal_slice()`.
-
-- **One Parquet file per dataset** — partitioned datasets (multiple Parquet
-  files in a directory) are supported via `open_dataset()` pointing to a
-  directory, but have not been tested in this context.
+- **No cross-dataset parent key filtering yet** — parent-to-child join key
+  filtering (for example, automatically restricting `ADAE` to subjects in the
+  `ADSL` safety population) is not implemented. Apply explicit `teal_slice()`
+  filters on each dataset.
+- **Filter overview counts after first collect** — `obs_filtered` and
+  `subjects_filtered` stay `NA` until the dataset is collected for the first
+  time so startup stays lazy.
+- **Unsupported Arrow filter expressions fail loudly** — `ArrowFilteredDataset`
+  throws an error rather than silently returning unfiltered data when a filter
+  call cannot be translated by Arrow.

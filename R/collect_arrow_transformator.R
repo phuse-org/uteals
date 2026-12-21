@@ -1,3 +1,42 @@
+# Package-level column selection registry: named list of character vectors.
+# collect_arrow_transformator() and ArrowFilteredDataset apply dplyr::select()
+# before dplyr::collect() when set. Register via register_arrow_select_columns().
+.arrow_select_columns <- new.env(parent = emptyenv())
+
+#' Register columns to select before Arrow collect
+#'
+#' @description `r lifecycle::badge("experimental")`
+#'
+#' Registers a character vector of column names that
+#' `collect_arrow_transformator()` (and `ArrowFilteredDataset` when collecting
+#' filtered data for the filter panel) will pass to `dplyr::select()` before
+#' `dplyr::collect()`. Key columns (join keys) are always retained regardless
+#' of what is registered here. This pushes column pruning into Parquet so only
+#' the needed columns are read from disk and materialised into R memory.
+#'
+#' @param dataname (`character(1)`) dataset name, e.g. `"ADAE"`.
+#' @param columns (`character`) column names to retain.
+#'
+#' @export
+register_arrow_select_columns <- function(dataname, columns) {
+  checkmate::assert_string(dataname)
+  checkmate::assert_character(columns, min.len = 1L, any.missing = FALSE)
+  assign(dataname, columns, envir = .arrow_select_columns)
+  invisible(NULL)
+}
+
+# Return join key column names referencing dataset `nm` inside `teal_data`.
+.get_join_key_cols <- function(td, nm) {
+  if (!requireNamespace("teal.data", quietly = TRUE) || !inherits(td, "teal_data")) {
+    return(character(0))
+  }
+  jk <- teal.data::join_keys(td)
+  if (length(jk) == 0L || is.null(jk[[nm]])) {
+    return(character(0))
+  }
+  unique(unlist(lapply(jk[[nm]], names), use.names = FALSE))
+}
+
 #' Transformer that collects Arrow objects just before module use
 #'
 #' @description `r lifecycle::badge("experimental")`
@@ -8,28 +47,77 @@
 #' objects in `teal_data` remain lazy, preserving memory for datasets belonging
 #' to other modules that have not yet been opened.
 #'
-#' Place this as the **first** entry in a module's `transformators` list,
-#' followed by any wrangling transformators, then optionally
-#' `evict_arrow_transformator()` last.
+#' When columns are registered via [register_arrow_select_columns()], this
+#' transformator injects `dplyr::select(dplyr::any_of(...))` before
+#' `dplyr::collect()`, automatically retaining join keys from `td`.
+#'
+#' When `evict_after_minutes` is set, an internal timer invalidates this
+#' transformator's reactive after inactivity so Shiny drops the cached
+#' collected `data.frame`s and `gc()` reclaims memory. When the user returns to
+#' the tab, the reactive re-runs and re-collects from Parquet automatically.
+#'
+#' Place this as the **first** entry in a module's `transformators` list.
 #'
 #' @param datasets (`character`) names of the datasets this module needs, e.g.
 #'   `c("ADSL", "ADAE")`. Only these are collected. Defaults to `NULL` which
 #'   falls back to collecting all Arrow objects in scope.
-#' @param on_collect Optional callback `function(name, nrow, mb)` called after
-#'   each collect. Use to drive live memory tracking UI.
+#' @param on_collect Optional session-scoped callback `function(name, nrow, mb)`
+#'   called after each collect (and with `nrow = 0L, mb = 0` on eviction).
+#'   Use to drive live memory tracking UI.
+#' @param evict_after_minutes (`numeric(1)` or `NULL`) optional minutes of
+#'   inactivity before collected data is evicted and garbage collected.
+#'   Must be >= 0.1 when specified. Defaults to `NULL` (no eviction).
+#' @param poll_interval_seconds (`numeric(1)`) how often to check inactivity
+#'   when `evict_after_minutes` is set. Defaults to 30 seconds.
 #'
 #' @return A `teal_transform_module`.
 #'
 #' @export
-collect_arrow_transformator <- function(datasets = NULL, on_collect = NULL) {
+collect_arrow_transformator <- function(datasets = NULL,
+                                        on_collect = NULL,
+                                        evict_after_minutes = NULL,
+                                        poll_interval_seconds = 30) {
   checkmate::assert_character(datasets, null.ok = TRUE, any.missing = FALSE)
   checkmate::assert_function(on_collect, null.ok = TRUE)
+  checkmate::assert_number(evict_after_minutes, lower = 0.1, null.ok = TRUE)
+  checkmate::assert_number(poll_interval_seconds, lower = 1)
+
   teal::teal_transform_module(
     label = "Collect Arrow",
-    ui    = NULL,
+    ui = NULL,
     server = function(id, data) {
       shiny::moduleServer(id, function(input, output, session) {
+        last_collected <- shiny::reactiveVal(NULL)
+        evict_token <- shiny::reactiveVal(0L)
+        collected_names <- character(0)
+
+        if (!is.null(evict_after_minutes)) {
+          shiny::observe({
+            shiny::invalidateLater(poll_interval_seconds * 1000, session)
+            lc <- shiny::isolate(last_collected())
+            if (is.null(lc)) {
+              return()
+            }
+            elapsed <- as.numeric(difftime(Sys.time(), lc, units = "mins"))
+            if (elapsed >= evict_after_minutes) {
+              shiny::isolate({
+                last_collected(NULL)
+                evict_token(evict_token() + 1L)
+              })
+              evicted <- collected_names
+              collected_names <<- character(0)
+              gc(verbose = FALSE)
+              if (is.function(on_collect)) {
+                for (nm in evicted) {
+                  on_collect(nm, 0L, 0)
+                }
+              }
+            }
+          })
+        }
+
         shiny::reactive({
+          evict_token()
           td <- data()
 
           candidates <- if (!is.null(datasets)) {
@@ -43,22 +131,23 @@ collect_arrow_transformator <- function(datasets = NULL, on_collect = NULL) {
             candidates
           )
 
-          if (length(arrow_names) == 0L) return(td)
+          if (length(arrow_names) == 0L) {
+            return(td)
+          }
 
           collect_code <- paste(
             vapply(arrow_names, function(nm) {
-              # Check if column selection is registered for this dataset.
-              # If so, inject dplyr::select() before collect() — Arrow reads
-              # only those columns from the parquet file (column pushdown).
-              cols <- if (exists(nm, envir = .arrow_select_columns, inherits = FALSE))
+              cols <- if (exists(nm, envir = .arrow_select_columns, inherits = FALSE)) {
                 get(nm, envir = .arrow_select_columns)
-              else
+              } else {
                 NULL
+              }
 
               if (!is.null(cols)) {
-                col_str <- paste0('"', cols, '"', collapse = ", ")
+                keep <- unique(c(cols, .get_join_key_cols(td, nm)))
+                col_str <- paste(vapply(keep, deparse1, character(1L)), collapse = ", ")
                 sprintf(
-                  "%s <- %s %%>%% dplyr::select(dplyr::any_of(c(%s))) %%>%% dplyr::collect()",
+                  "%s <- %s |> dplyr::select(dplyr::any_of(c(%s))) |> dplyr::collect()",
                   nm, nm, col_str
                 )
               } else {
@@ -68,14 +157,16 @@ collect_arrow_transformator <- function(datasets = NULL, on_collect = NULL) {
             collapse = "\n"
           )
           td <- teal.code::eval_code(td, collect_code)
+          collected_names <<- arrow_names
+          if (!is.null(evict_after_minutes)) {
+            shiny::isolate(last_collected(Sys.time()))
+          }
 
-          if (!is.null(on_collect) || length(ls(.arrow_collect_callbacks)) > 0L) {
+          if (is.function(on_collect)) {
             for (nm in arrow_names) {
               df <- td[[nm]]
-              mb <- as.numeric(object.size(df)) / 1e6
-              if (!is.null(on_collect)) on_collect(nm, nrow(df), mb)
-              if (exists(nm, envir = .arrow_collect_callbacks, inherits = FALSE))
-                get(nm, envir = .arrow_collect_callbacks)(nm, nrow(df), mb)
+              mb <- as.numeric(utils::object.size(df)) / 1e6
+              on_collect(nm, nrow(df), mb)
             }
           }
           td

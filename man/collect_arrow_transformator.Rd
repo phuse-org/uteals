@@ -4,15 +4,28 @@
 \alias{collect_arrow_transformator}
 \title{Transformer that collects Arrow objects just before module use}
 \usage{
-collect_arrow_transformator(datasets = NULL, on_collect = NULL)
+collect_arrow_transformator(
+  datasets = NULL,
+  on_collect = NULL,
+  evict_after_minutes = NULL,
+  poll_interval_seconds = 30
+)
 }
 \arguments{
 \item{datasets}{(\code{character}) names of the datasets this module needs, e.g.
 \code{c("ADSL", "ADAE")}. Only these are collected. Defaults to \code{NULL} which
 falls back to collecting all Arrow objects in scope.}
 
-\item{on_collect}{Optional callback \verb{function(name, nrow, mb)} called after
-each collect. Use to drive live memory tracking UI.}
+\item{on_collect}{Optional session-scoped callback \verb{function(name, nrow, mb)}
+called after each collect (and with \verb{nrow = 0L, mb = 0} on eviction).
+Use to drive live memory tracking UI.}
+
+\item{evict_after_minutes}{(\code{numeric(1)} or \code{NULL}) optional minutes of
+inactivity before collected data is evicted and garbage collected.
+Must be >= 0.1 when specified. Defaults to \code{NULL} (no eviction).}
+
+\item{poll_interval_seconds}{(\code{numeric(1)}) how often to check inactivity
+when \code{evict_after_minutes} is set. Defaults to 30 seconds.}
 }
 \value{
 A \code{teal_transform_module}.
@@ -26,7 +39,14 @@ modules can consume. Only the named datasets are collected — all other Arrow
 objects in \code{teal_data} remain lazy, preserving memory for datasets belonging
 to other modules that have not yet been opened.
 
-Place this as the \strong{first} entry in a module's \code{transformators} list,
-followed by any wrangling transformators, then optionally
-\code{evict_arrow_transformator()} last.
+When columns are registered via \code{\link[=register_arrow_select_columns]{register_arrow_select_columns()}}, this
+transformator injects \code{dplyr::select(dplyr::any_of(...))} before
+\code{dplyr::collect()}, automatically retaining join keys from \code{td}.
+
+When \code{evict_after_minutes} is set, an internal timer invalidates this
+transformator's reactive after inactivity so Shiny drops the cached
+collected \code{data.frame}s and \code{gc()} reclaims memory. When the user returns to
+the tab, the reactive re-runs and re-collects from Parquet automatically.
+
+Place this as the \strong{first} entry in a module's \code{transformators} list.
 }
