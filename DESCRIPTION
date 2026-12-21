@@ -39,6 +39,7 @@ Imports:
   gridify,
   jsonlite,
   junco,
+  lifecycle,
   methods,
   openxlsx,
   patchwork,
@@ -51,12 +52,15 @@ Imports:
   teal.code,
   teal.modules.clinical,
   teal.reporter,
+  teal.slice,
   tern,
   yaml,
   zip
 Suggests:
+  arrow (>= 12.0.0),
   forcats,
   knitr,
+  pharmaverseadam,
   rAccess,
   rmarkdown,
   teal.data,
