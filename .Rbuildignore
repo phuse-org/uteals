@@ -11,3 +11,4 @@
 ^pkgdown$
 ^\.github$
 ^_HEXAGON_DESIGN_CONTEST\.md$
+^\.agents$

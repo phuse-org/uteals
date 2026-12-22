@@ -24,12 +24,12 @@ Otherwise, only tables inside elements whose \code{id} contains any of the provi
 are frozen (e.g. the ids of \code{teal} modules).}
 }
 \value{
-A \code{\link[shiny:tagList]{shiny::tagList()}} with the CSS and the JavaScript freezing the tables.
+A \code{\link[shiny:reexports]{shiny::tagList()}} with the CSS and the JavaScript freezing the tables.
 }
 \description{
 \ifelse{html}{\href{https://lifecycle.r-lib.org/articles/stages.html#experimental}{\figure{lifecycle-experimental.svg}{options: alt='[Experimental]'}}}{\strong{[Experimental]}}
 Makes the header row and/or the first column of tables rendered with
-\code{\link[teal.widgets:table_with_settings_ui]{teal.widgets::table_with_settings_ui()}} sticky, so that the headers and
+\code{\link[teal.widgets:table_with_settings]{teal.widgets::table_with_settings_ui()}} sticky, so that the headers and
 row labels stay visible while scrolling. Include the returned tags once in the
 app UI, e.g. in the \code{header} argument of \code{\link[teal:init]{teal::init()}}.
 }

@@ -30,6 +30,7 @@ reference:
   - title: Transformators
     contents:
       - ends_with("transformator")
+      - register_arrow_select_columns
   - title: Access Management
     contents:
       - extract_modules_to_yaml
@@ -51,3 +52,4 @@ articles:
       - report-manager
       - title-footer-decorator-excel-structure
       - input-visibility-transformator
+      - arrow-backend
