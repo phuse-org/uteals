@@ -155,8 +155,8 @@ app <- teal::init(
     )
   ),
   filter = teal::teal_slices(
-    teal::teal_slice("ADSL", "SAFFL", selected = "Y", title = "Safety Population"),
-    teal::teal_slice("ADAE", "TRTEMFL", selected = "Y", title = "Treatment-Emergent")
+    teal.slice::teal_slice("ADSL", "SAFFL", selected = "Y", title = "Safety Population"),
+    teal.slice::teal_slice("ADAE", "TRTEMFL", selected = "Y", title = "Treatment-Emergent")
   )
 )
 
@@ -167,7 +167,7 @@ shiny::shinyApp(app$ui, app$server)
 
 The self-contained example below needs no external data files. It writes a
 small temporary Parquet dataset, opens it lazily with `arrow::open_dataset()`,
-and tracks collection and eviction events per Shiny session using
+and tracks collection events per Shiny session using
 `session$userData` (so concurrent users never overwrite each other's callbacks):
 
 ```{r demo-app}
@@ -222,14 +222,13 @@ teal_app <- teal::init(
       transformators = list(
         collect_arrow_transformator(
           datasets = "ADSL",
-          on_collect = on_collect_cb,
-          evict_after_minutes = 1
+          on_collect = on_collect_cb
         )
       )
     )
   ),
   filter = teal::teal_slices(
-    teal::teal_slice("ADSL", "SAFFL", selected = "Y")
+    teal.slice::teal_slice("ADSL", "SAFFL", selected = "Y")
   )
 )
 
@@ -365,9 +364,9 @@ Passing a regular `data.frame` instead of an Arrow object leaves standard
   the hash of an Arrow object changes each time it is opened, so this line fails
   even when the data is unchanged. Remove the line to run the code. See
   [teal#1775](https://github.com/pharmaverse/teal/issues/1775).
-- **Eviction does not free memory yet** — with `evict_after_minutes`, `teal`
-  keeps the previous result and re-collects immediately, so memory use does not
-  drop. See [teal#1774](https://github.com/pharmaverse/teal/issues/1774).
+- **Collected data stays in memory** — once a module has been opened, its
+  collected data is kept until the session ends. Releasing it needs support in
+  `teal`. See [teal#1774](https://github.com/pharmaverse/teal/issues/1774).
 - **Total subjects shown as `NA`** — the data summary cannot count subjects in
   the unfiltered Arrow dataset. See
   [teal#1773](https://github.com/pharmaverse/teal/issues/1773).

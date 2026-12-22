@@ -50,76 +50,28 @@ register_arrow_select_columns <- function(dataname, columns) {
 #' transformator injects `dplyr::select(dplyr::any_of(...))` before
 #' `dplyr::collect()`, automatically retaining join keys from `td`.
 #'
-#' When `evict_after_minutes` is set, an internal timer invalidates this
-#' transformator's reactive once that many minutes have passed since the last
-#' collect. **Inside a `teal` app this does not currently reduce memory use**:
-#' `teal` keeps the previous result and re-collects immediately, even when the
-#' module is not visible. See <https://github.com/pharmaverse/teal/issues/1774>.
-#'
 #' Place this as the **first** entry in a module's `transformators` list.
 #'
 #' @param datasets (`character`) names of the datasets this module needs, e.g.
 #'   `c("ADSL", "ADAE")`. Only these are collected. Defaults to `NULL` which
 #'   falls back to collecting all Arrow objects in scope.
 #' @param on_collect Optional session-scoped callback `function(name, nrow, mb)`
-#'   called after each collect (and with `nrow = 0L, mb = 0` on eviction).
-#'   Use to drive live memory tracking UI.
-#' @param evict_after_minutes (`numeric(1)` or `NULL`) optional minutes since
-#'   the last collect before collected data is evicted. See Description for the
-#'   current limitation in `teal` apps.
-#'   Must be >= 0.1 when specified. Defaults to `NULL` (no eviction).
-#' @param poll_interval_seconds (`numeric(1)`) how often to check the
-#'   elapsed time
-#'   when `evict_after_minutes` is set. Defaults to 30 seconds.
+#'   called after each collect. Use to drive live memory tracking UI.
 #'
 #' @return A `teal_transform_module`.
 #'
 #' @export
 collect_arrow_transformator <- function(datasets = NULL,
-                                        on_collect = NULL,
-                                        evict_after_minutes = NULL,
-                                        poll_interval_seconds = 30) {
+                                        on_collect = NULL) {
   checkmate::assert_character(datasets, null.ok = TRUE, any.missing = FALSE)
   checkmate::assert_function(on_collect, null.ok = TRUE)
-  checkmate::assert_number(evict_after_minutes, lower = 0.1, null.ok = TRUE)
-  checkmate::assert_number(poll_interval_seconds, lower = 1)
 
   teal::teal_transform_module(
     label = "Collect Arrow",
     ui = NULL,
     server = function(id, data) {
       shiny::moduleServer(id, function(input, output, session) {
-        last_collected <- shiny::reactiveVal(NULL)
-        evict_token <- shiny::reactiveVal(0L)
-        collected_names <- character(0)
-
-        if (!is.null(evict_after_minutes)) {
-          shiny::observe({
-            shiny::invalidateLater(poll_interval_seconds * 1000, session)
-            lc <- shiny::isolate(last_collected())
-            if (is.null(lc)) {
-              return()
-            }
-            elapsed <- as.numeric(difftime(Sys.time(), lc, units = "mins"))
-            if (elapsed >= evict_after_minutes) {
-              shiny::isolate({
-                last_collected(NULL)
-                evict_token(evict_token() + 1L)
-              })
-              evicted <- collected_names
-              collected_names <<- character(0)
-              gc(verbose = FALSE)
-              if (is.function(on_collect)) {
-                for (nm in evicted) {
-                  shiny::isolate(on_collect(nm, 0L, 0))
-                }
-              }
-            }
-          })
-        }
-
         shiny::reactive({
-          evict_token()
           td <- data()
 
           candidates <- if (!is.null(datasets)) {
@@ -159,10 +111,6 @@ collect_arrow_transformator <- function(datasets = NULL,
             collapse = "\n"
           )
           td <- teal.code::eval_code(td, collect_code)
-          collected_names <<- arrow_names
-          if (!is.null(evict_after_minutes)) {
-            shiny::isolate(last_collected(Sys.time()))
-          }
 
           if (is.function(on_collect)) {
             for (nm in arrow_names) {

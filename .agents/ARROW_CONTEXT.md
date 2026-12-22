@@ -9,7 +9,7 @@ a significant upfront memory cost that scales poorly with concurrent users on a
 shared server.
 
 **Solution**: Replace upfront `readRDS` loading with Apache Arrow lazy loading
-backed by Parquet files, combined with two additional memory optimisations:
+backed by Parquet files, combined with column pruning:
 
 1. **Lazy loading** — `open_dataset()` opens each dataset at startup holding only
    the schema (near-zero memory). Data is collected into R only when a user
@@ -18,11 +18,6 @@ backed by Parquet files, combined with two additional memory optimisations:
 2. **Column pushdown** — each module declares only the columns it needs via
    `register_arrow_select_columns()`. Arrow reads only those columns from the
    Parquet file, so collected data is narrower than the full dataset.
-
-3. **Eviction** — passing `evict_after_minutes` to
-   `collect_arrow_transformator()` releases collected data from memory after a
-   configurable period of inactivity. When the user returns to a tab, data is
-   re-collected from Parquet automatically.
 
 **Goal**: Demonstrate to stakeholders that this architecture is viable for
 production Teal apps on Posit Connect, with quantified memory savings that update
@@ -45,7 +40,7 @@ live as the demo is explored.
 
 ---
 
-## Architecture — Filter pushdown + Transformator collect/evict
+## Architecture — Filter pushdown + Transformator collect
 
 This POC pairs two components:
 
@@ -54,12 +49,11 @@ This POC pairs two components:
   `Table` and `Dataset` objects. Filter predicates are pushed down via
   `dplyr::filter()` before collection; unsupported filter expressions fail
   loudly instead of returning unfiltered data.
-- **Lazy collect, column pushdown, and eviction (`collect_arrow_transformator`)** —
+- **Lazy collect and column pushdown (`collect_arrow_transformator`)** —
   a `teal_transform_module` placed first in each module's `transformators` list.
   It collects only the requested datasets, pushes registered column selections
-  (plus `teal.data::join_keys()`) down to Parquet using base R `|>`, accepts a
-  session-scoped `on_collect` callback, and optionally evicts collected data
-  `evict_after_minutes` after the last collect by invalidating its own reactive.
+  (plus `teal.data::join_keys()`) down to Parquet using base R `|>`, and accepts
+  a session-scoped `on_collect` callback.
 
 ### Data loading
 
@@ -92,24 +86,17 @@ On first render it:
 transformators = list(
   collect_arrow_transformator(
     datasets = c("ADSL", "ADAE"),
-    on_collect = on_collect_cb,
-    evict_after_minutes = 1
+    on_collect = on_collect_cb
   ),
   adae_wrangle_transformator()
 )
 ```
 
-### Eviction (built into `collect_arrow_transformator`)
+### No eviction yet
 
-**Known limitation:** this does not currently free memory in a `teal` app. `teal`
-stores the last result and observes the transformator's reactive, so eviction is
-followed by an immediate re-collect, even when the tab is hidden. It needs support
-in `teal`: https://github.com/pharmaverse/teal/issues/1774
-
-When `evict_after_minutes` is provided, `collect_arrow_transformator()` checks the
-time since the last collect every `poll_interval_seconds`. After the limit it
-increments `evict_token`, which invalidates its reactive, and calls
-`on_collect(name, 0L, 0)`.
+Collected data stays in memory until the session ends. A transformator cannot
+release it, because `teal` stores the last result itself. This needs support in
+`teal`: https://github.com/pharmaverse/teal/issues/1774
 
 ### Column pushdown
 
@@ -148,15 +135,11 @@ A dedicated `bslib` panel (`mods/ram_panel_module.r`) tracks memory live:
   RDS cost vs narrow Arrow cost vs pushdown saving per dataset
 
 Callbacks registered inside `srv_app` update a `collect_log` reactiveVal
-whenever a dataset is collected or evicted, driving all reactive outputs.
+whenever a dataset is collected, driving all reactive outputs.
 
 ---
 
 ## Key design decisions
-
-**Why keep eviction inside `collect_arrow_transformator()`?**
-A separate downstream transformator cannot invalidate the upstream reactive
-that caches the collected `data.frame`s. See the known limitation above.
 
 **Why session-scoped `on_collect` instead of a package-level callback env?**
 A package-level environment is shared across all concurrent users in one Posit
@@ -167,8 +150,8 @@ callbacks strictly per session.
 **Why `ArrowFilteredDataset` + transformators together?**
 `ArrowFilteredDataset` / `ArrowFilterStates` handle filter-panel predicate
 pushdown before collection, while `collect_arrow_transformator()` owns lazy
-collection, column pushdown (preserving `join_keys`), `select`/`collect` in
-Show R Code, and eviction.
+collection, column pushdown (preserving `join_keys`), and `select`/`collect` in
+Show R Code.
 
 **Why global column registration not per-module?**
 The transformator receives `data()` which already contains the Arrow dataset.
@@ -184,7 +167,7 @@ sharing that dataset.
 |------|---------|
 | `R/arrow_filtered_dataset.R` | `ArrowFilteredDataset` + `teal.slice::init_filtered_dataset` S3 methods for predicate pushdown |
 | `R/arrow_filter_states.R` | `ArrowFilterStates` — builds filter UI per column from Arrow |
-| `R/collect_arrow_transformator.R` | `collect_arrow_transformator()`, `.arrow_select_columns`, and `register_arrow_select_columns()` — lazy collect, column pushdown (with `join_keys`), and built-in eviction |
+| `R/collect_arrow_transformator.R` | `collect_arrow_transformator()`, `.arrow_select_columns`, and `register_arrow_select_columns()` — lazy collect, and column pushdown (with `join_keys`) |
 | `space-app-demo/app.R` | App entry point — RDS benchmark, Arrow startup, column registrations, UI/server |
 | `space-app-demo/data_processing/create_teal_data.R` | `teal_data()` constructor with 6 `open_dataset()` calls |
 | `space-app-demo/mods/mods.R` | All 7 teal modules with transformator lists |
@@ -199,8 +182,6 @@ sharing that dataset.
 | Issue | Impact |
 |-------|--------|
 | Column selections are global, not per-module | Must register the union of all modules' column needs per dataset |
-| teal filter panel counts unavailable before first collect | Filter badges show no counts until a module is opened |
-| Eviction resets all datasets for a module together | Cannot evict ADAE independently of ADSL within the same module |
 
 ---
 

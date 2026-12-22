@@ -4,12 +4,7 @@
 \alias{collect_arrow_transformator}
 \title{Transformer that collects Arrow objects just before module use}
 \usage{
-collect_arrow_transformator(
-  datasets = NULL,
-  on_collect = NULL,
-  evict_after_minutes = NULL,
-  poll_interval_seconds = 30
-)
+collect_arrow_transformator(datasets = NULL, on_collect = NULL)
 }
 \arguments{
 \item{datasets}{(\code{character}) names of the datasets this module needs, e.g.
@@ -17,17 +12,7 @@ collect_arrow_transformator(
 falls back to collecting all Arrow objects in scope.}
 
 \item{on_collect}{Optional session-scoped callback \verb{function(name, nrow, mb)}
-called after each collect (and with \verb{nrow = 0L, mb = 0} on eviction).
-Use to drive live memory tracking UI.}
-
-\item{evict_after_minutes}{(\code{numeric(1)} or \code{NULL}) optional minutes since
-the last collect before collected data is evicted. See Description for the
-current limitation in \code{teal} apps.
-Must be >= 0.1 when specified. Defaults to \code{NULL} (no eviction).}
-
-\item{poll_interval_seconds}{(\code{numeric(1)}) how often to check the
-elapsed time
-when \code{evict_after_minutes} is set. Defaults to 30 seconds.}
+called after each collect. Use to drive live memory tracking UI.}
 }
 \value{
 A \code{teal_transform_module}.
@@ -44,12 +29,6 @@ to other modules that have not yet been opened.
 When columns are registered via \code{\link[=register_arrow_select_columns]{register_arrow_select_columns()}}, this
 transformator injects \code{dplyr::select(dplyr::any_of(...))} before
 \code{dplyr::collect()}, automatically retaining join keys from \code{td}.
-
-When \code{evict_after_minutes} is set, an internal timer invalidates this
-transformator's reactive once that many minutes have passed since the last
-collect. \strong{Inside a \code{teal} app this does not currently reduce memory use}:
-\code{teal} keeps the previous result and re-collects immediately, even when the
-module is not visible. See \url{https://github.com/pharmaverse/teal/issues/1774}.
 
 Place this as the \strong{first} entry in a module's \code{transformators} list.
 }

@@ -9,8 +9,6 @@ mock_arrow_df <- function(df, cls = "ArrowTabular") {
 
 testthat::test_that("collect_arrow_transformator validates arguments", {
   testthat::expect_error(collect_arrow_transformator(on_collect = "nope"))
-  testthat::expect_error(collect_arrow_transformator(evict_after_minutes = 0.05))
-  testthat::expect_error(collect_arrow_transformator(poll_interval_seconds = 0.5))
   testthat::expect_error(collect_arrow_transformator(datasets = c("ADSL", NA_character_)))
 })
 
@@ -86,43 +84,6 @@ testthat::test_that("collect_arrow_transformator keeps join keys and quotes spec
     testthat::expect_setequal(names(res[["ADAE"]]), c("AEDECOD", "SUBJID_AE"))
     testthat::expect_false("EXTRA" %in% names(res[["ADSL"]]))
     testthat::expect_false("EXTRA" %in% names(res[["ADAE"]]))
-  })
-})
-
-testthat::test_that("collect_arrow_transformator evicts on inactivity and notifies callback", {
-  td <- teal.data::teal_data(
-    ADSL = mock_arrow_df(data.frame(USUBJID = c("S1", "S2"), AGE = c(30, 40)))
-  )
-
-  events <- list()
-  cb <- function(nm, rows, mb) {
-    events[[length(events) + 1L]] <<- list(nm = nm, rows = rows, mb = mb)
-  }
-
-  tm <- collect_arrow_transformator(
-    datasets = "ADSL",
-    on_collect = cb,
-    evict_after_minutes = 0.1,
-    poll_interval_seconds = 60
-  )
-
-  shiny::testServer(tm$server, args = list(data = shiny::reactive(td)), {
-    # Initial collect populates collected_names and last_collected.
-    res1 <- session$returned()
-    testthat::expect_s3_class(res1[["ADSL"]], "data.frame")
-    testthat::expect_equal(evict_token(), 0L)
-    testthat::expect_equal(events[[1L]]$rows, 2L)
-
-    # Backdate last_collected past evict_after_minutes and trigger flush.
-    last_collected(Sys.time() - 600)
-    session$flushReact()
-
-    testthat::expect_equal(evict_token(), 1L)
-    testthat::expect_null(last_collected())
-    testthat::expect_length(events, 2L)
-    testthat::expect_equal(events[[2L]]$nm, "ADSL")
-    testthat::expect_equal(events[[2L]]$rows, 0L)
-    testthat::expect_equal(events[[2L]]$mb, 0)
   })
 })
 
