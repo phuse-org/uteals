@@ -18,7 +18,8 @@ ArrowFilterStates <- R6::R6Class( # nolint: object_name_linter.
     #'
     #' @param arrow_ds (`ArrowTabular` | `Dataset`) the Arrow source.
     #' @param schema_df (`data.frame`) zero-row data.frame with correct column types.
-    #' @param data_reactive (`function(sid)`) passed to parent.
+    #' @param data_reactive (`function(sid)`) returns the lazy Arrow object
+    #'   filtered by everything except the filter identified by `sid`.
     #' @param dataname (`character(1)`) dataset name.
     #' @param datalabel (`character(1)`) optional label.
     #' @param keys (`character`) primary key column names.
@@ -30,7 +31,6 @@ ArrowFilterStates <- R6::R6Class( # nolint: object_name_linter.
                           keys = character(0)) {
       checkmate::assert_data_frame(schema_df, nrows = 0)
       private$arrow_ds <- arrow_ds
-      private$arrow_data_reactive <- data_reactive
       # Pass zero-row schema_df to parent — gives correct column types for
       # get_supported_filter_varnames() and ui_add() without loading any data
       super$initialize(
@@ -40,12 +40,28 @@ ArrowFilterStates <- R6::R6Class( # nolint: object_name_linter.
         datalabel = datalabel,
         keys = keys
       )
+    },
+
+    #' @description
+    #' UI to add a filter variable.
+    #'
+    #' The parent method shows a "no rows" message for zero-row data. Here the
+    #' data is always a zero-row schema, so only the columns are checked.
+    #'
+    #' @param id (`character(1)`) `shiny` module instance id.
+    #' @return `shiny.tag`
+    ui_add = function(id) {
+      checkmate::assert_string(id)
+      if (ncol(private$data) == 0L) {
+        shiny::tags$div("dataset has no columns")
+      } else {
+        shiny::uiOutput(shiny::NS(id, "var_to_add_container"))
+      }
     }
   ),
 
   private = list(
     arrow_ds = NULL,
-    arrow_data_reactive = NULL,
 
     # Override set_filter_state_impl to build FilterState from a single Arrow
     # column instead of collecting the entire dataset.
@@ -58,7 +74,7 @@ ArrowFilterStates <- R6::R6Class( # nolint: object_name_linter.
 
         slices_hashed <- vapply(state, `[[`, character(1L), "id")
         if (any(duplicated(slices_hashed))) {
-          stop("Duplicate teal_slice ids — specify different 'id' when calling teal_slice")
+          stop("Duplicate teal_slice ids: specify different 'id' when calling teal_slice")
         }
 
         state_list <- private$state_list_get()
@@ -72,18 +88,14 @@ ArrowFilterStates <- R6::R6Class( # nolint: object_name_linter.
           } else {
             col <- slice$varname
             x_vec <- private$arrow_col_sample(col)
-            .col <- col
-            .dr <- private$arrow_data_reactive
-            .is_cat <- is.character(x_vec)
             fstate <- init_filter_state(
               x = x_vec,
-              x_reactive = shiny::reactive({
-                df <- .dr("")
-                if (is.null(df)) return(NULL)
-                col_data <- df[[.col]]
-                if (is.null(col_data)) return(NULL)
-                if (.is_cat) as.character(col_data) else col_data
-              }),
+              # Exclude this card's own filter, and read only its column.
+              x_reactive = if (identical(private$count_type, "none")) {
+                shiny::reactive(NULL)
+              } else {
+                shiny::reactive(private$arrow_col_sample(col, data_reactive(state_id)))
+              },
               slice = slice,
               extract_type = character(0)
             )
@@ -96,8 +108,8 @@ ArrowFilterStates <- R6::R6Class( # nolint: object_name_linter.
 
     # shortcut: pulls full filter column so teal.slice countsmax is exact, switch to Arrow count/min-max if filter
     # columns exceed memory.
-    arrow_col_sample = function(col) {
-      col_vec <- dplyr::collect(dplyr::select(private$arrow_ds, dplyr::all_of(col)))[[col]]
+    arrow_col_sample = function(col, arrow_obj = private$arrow_ds) {
+      col_vec <- dplyr::collect(dplyr::select(arrow_obj, dplyr::all_of(col)))[[col]]
       type_cl <- class(arrow::schema(private$arrow_ds)[[col]]$type)[1]
 
       # Categorical: return as character so type matches x_reactive

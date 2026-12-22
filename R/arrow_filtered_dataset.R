@@ -24,10 +24,17 @@ ArrowFilteredDataset <- R6::R6Class( # nolint: object_name_linter.
     #' @param dataset (`ArrowTabular` | `Dataset`) Arrow object.
     #' @param dataname (`character(1)`) syntactically valid dataset name.
     #' @param keys (`character`) optional primary key column names.
+    #' @param parent_name (`character(1)`) optional name of the parent dataset.
+    #' @param parent (`reactive`) optional, returns the filtered parent dataset.
+    #' @param join_keys (`character`) optional named vector of join keys; names
+    #'   are columns of this dataset, values are columns of the parent.
     #' @param label (`character(1)`) optional dataset label.
     initialize = function(dataset,
                           dataname,
                           keys = character(0),
+                          parent_name = character(0),
+                          parent = NULL,
+                          join_keys = character(0),
                           label = attr(dataset, "label", exact = TRUE)) {
       checkmate::assert_string(dataname)
       checkmate::assert_character(keys, any.missing = FALSE)
@@ -46,65 +53,55 @@ ArrowFilteredDataset <- R6::R6Class( # nolint: object_name_linter.
       )
 
       private$arrow_dataset <- dataset
-      private$collected_rv <- shiny::reactiveVal(FALSE)
+
+      if (!is.null(parent)) {
+        checkmate::assert_string(parent_name)
+        checkmate::assert_character(join_keys, min.len = 1L)
+        private$parent_name <- parent_name
+        private$join_keys <- join_keys
+      }
 
       # Returns the filtered Arrow object — NO collect.
-      # teal stores this in teal_data; collect_arrow_transformator() collects
-      # it lazily when the module tab is first visited.
+      # Runs the same calls that "Show R Code" displays, including the join
+      # to the filtered parent. collect_arrow_transformator() collects the result
+      # when the module tab is first visited.
       private$data_filtered_fun <- function(sid = "") {
         checkmate::assert_character(sid)
-        obj <- private$arrow_dataset
-
-        filter_calls <- super$get_call(sid)
-        for (fc in filter_calls) {
-          if (!is.call(fc) || length(fc) < 3L || !is.call(fc[[3]])) {
-            stop(
-              sprintf("[uteals] Unsupported Arrow filter call for %s.", private$dataname),
-              call. = FALSE
-            )
-          }
-          conditions <- as.list(fc[[3]])[-c(1, 2)]
-          for (cond in conditions) {
-            obj <- dplyr::filter(obj, !!cond)
+        env <- new.env(parent = parent.env(globalenv()))
+        env[[dataname]] <- private$arrow_dataset
+        if (!is.null(parent)) {
+          parent_data <- parent()
+          # Arrow can only join to another Arrow object.
+          env[[parent_name]] <- if (is.data.frame(parent_data)) {
+            arrow::as_arrow_table(parent_data)
+          } else {
+            parent_data
           }
         }
-
-        obj
+        for (filter_call in self$get_call(sid)) {
+          eval(filter_call, env)
+        }
+        env[[dataname]]
       }
 
-      # Cached collected version shared by filter badge x_reactive and
-      # get_filter_overview() after the first module render.
-      private$data_filtered_collected_r <- shiny::reactive({
-        if (!isTRUE(private$collected_rv())) {
-          return(NULL)
-        }
-        private$collect_arrow_obj(private$data_filtered_fun(""))
-      })
+      private$data_filtered <- shiny::reactive(private$data_filtered_fun())
 
-      private$data_filtered_collected <- function(sid = "") {
-        if (identical(sid, "")) {
-          private$data_filtered_collected_r()
-        } else {
-          private$collect_arrow_obj(private$data_filtered_fun(sid))
-        }
-      }
-
-      private$data_filtered <- shiny::reactive({
-        if (isFALSE(shiny::isolate(private$collected_rv()))) {
-          private$collected_rv(TRUE)
-        }
-        private$data_filtered_fun()
-      })
-
-      # Replace DFFilterStates with ArrowFilterStates, passing the cached
-      # collected function for filter badge x_reactive (needs a data.frame).
+      # Replace DFFilterStates with ArrowFilterStates
       private$filter_states[["filter"]] <- ArrowFilterStates$new(
         arrow_ds = dataset,
         schema_df = schema_df,
-        data_reactive = private$data_filtered_collected,
+        data_reactive = private$data_filtered_fun,
         dataname = dataname,
         keys = keys
       )
+
+      # As in teal.slice, columns shared with the parent are filtered there.
+      if (!is.null(parent)) {
+        shared <- intersect(names(schema_df), names(shiny::isolate(parent())))
+        self$set_filter_state(teal.slice::teal_slices(
+          exclude_varnames = stats::setNames(list(shared), dataname)
+        ))
+      }
 
       invisible(self)
     },
@@ -126,83 +123,72 @@ ArrowFilteredDataset <- R6::R6Class( # nolint: object_name_linter.
     },
 
     #' @description
-    #' Filter overview row — uses Arrow `nrow()` and `dplyr::distinct()` before
-    #' `collect()` to avoid pulling full datasets into R memory.
+    #' Gets the filter calls, adjusted so that Arrow can run them.
+    #'
+    #' @param sid (`character`) id of a filter to leave out.
+    #' @return A `list` of calls, or `NULL`.
+    get_call = function(sid = "") {
+      calls <- super$get_call(sid)
+      if (is.null(calls)) NULL else lapply(calls, .arrow_compatible_call)
+    },
+
+    #' @description
+    #' Filter overview row. Counts are computed by Arrow, so only the counts and
+    #' distinct keys are pulled into R memory.
     #' @return A `data.frame`.
     get_filter_overview = function() {
-      subject_keys <- self$get_keys()
-      total <- nrow(private$arrow_dataset)
-
-      filtered_df <- private$data_filtered_collected_r()
-      if (is.null(filtered_df)) {
-        return(data.frame(
-          dataname = private$dataname,
-          obs = total,
-          obs_filtered = NA_integer_,
-          subjects = NA_integer_,
-          subjects_filtered = NA_integer_
-        ))
-      }
-
-      n_filtered <- nrow(filtered_df)
-
-      if (length(subject_keys) == 0L) {
-        data.frame(
-          dataname = private$dataname,
-          obs = total,
-          obs_filtered = n_filtered,
-          subjects = NA_integer_,
-          subjects_filtered = NA_integer_
-        )
+      subject_keys <- if (length(private$parent_name) > 0L) {
+        names(private$join_keys)
       } else {
-        distinct_keys <- private$arrow_dataset |>
-          dplyr::select(dplyr::all_of(subject_keys)) |>
-          dplyr::distinct() |>
-          dplyr::collect()
-        data.frame(
-          dataname = private$dataname,
-          obs = total,
-          obs_filtered = n_filtered,
-          subjects = nrow(distinct_keys),
-          subjects_filtered = nrow(unique(filtered_df[subject_keys]))
-        )
+        self$get_keys()
       }
+      filtered <- private$data_filtered()
+      data.frame(
+        dataname = private$dataname,
+        obs = .arrow_count(private$arrow_dataset),
+        obs_filtered = .arrow_count(filtered),
+        subjects = .arrow_count(private$arrow_dataset, subject_keys),
+        subjects_filtered = .arrow_count(filtered, subject_keys)
+      )
     }
   ),
 
   private = list(
-    arrow_dataset = NULL,
-    dataname = NULL,
-    collected_rv = NULL,
-    data_filtered_collected = NULL,
-    data_filtered_collected_r = NULL,
-
-    collect_arrow_obj = function(obj) {
-      cols <- .arrow_select_columns[[private$dataname]]
-      if (!is.null(cols)) {
-        if (!requireNamespace("arrow", quietly = TRUE)) {
-          stop("Package 'arrow' is required to inspect Arrow schemas.", call. = FALSE)
-        }
-        available <- names(arrow::schema(obj))
-        slice_cols <- private$get_filter_slice_cols()
-        keep <- intersect(union(cols, union(self$get_keys(), slice_cols)), available)
-        obj <- dplyr::select(obj, dplyr::all_of(keep))
-      }
-      dplyr::collect(obj)
-    },
-
-    # Return varnames of ALL registered filter slices (active or not).
-    # Used by collect_arrow_obj() to ensure those columns are never pruned.
-    get_filter_slice_cols = function() {
-      tryCatch({
-        fs <- private$filter_states[["filter"]]
-        if (is.null(fs)) return(character(0))
-        sl <- fs$.__enclos_env__$private$state_list_get()
-        vapply(sl, function(s) s$.__enclos_env__$private$slice$varname, character(1))
-      }, error = function(e) character(0))
-    }
+    arrow_dataset = NULL
   )
 )
+
+# Count rows, or distinct combinations of `keys`, without collecting the data.
+.arrow_count <- function(obj, keys = NULL) {
+  if (!is.null(keys)) {
+    if (length(keys) == 0L) {
+      return(NA_integer_)
+    }
+    obj <- dplyr::distinct(dplyr::select(obj, dplyr::all_of(unname(keys))))
+  }
+  as.integer(dplyr::collect(dplyr::summarise(obj, n = dplyr::n()))$n)
+}
+
+# Rewrite `x %in% as.Date(c("..."))` to `x %in% c("...")`.
+# Arrow cannot run as.Date() on a vector of several constants, but casts the
+# strings to the column's date type itself.
+# See https://github.com/pharmaverse/teal.slice/issues/718
+.arrow_compatible_call <- function(expr) {
+  if (!is.call(expr)) {
+    return(expr)
+  }
+  if (identical(expr[[1L]], as.name("%in%")) &&
+    is.call(expr[[3L]]) && identical(expr[[3L]][[1L]], as.name("as.Date"))) {
+    expr[[3L]] <- expr[[3L]][[2L]]
+    return(expr)
+  }
+  for (i in seq_along(expr)) {
+    if (is.call(expr[[i]])) {
+      expr[[i]] <- .arrow_compatible_call(expr[[i]])
+    }
+  }
+  expr
+}
 
 #' S3 dispatch hooks for `teal.slice::init_filtered_dataset`
 #'
@@ -223,6 +209,9 @@ init_filtered_dataset.Table <- function(dataset, # nolint: object_name_linter.
     dataset = dataset,
     dataname = dataname,
     keys = keys,
+    parent_name = parent_name,
+    parent = parent,
+    join_keys = join_keys,
     label = label
   )
 }
@@ -240,6 +229,9 @@ init_filtered_dataset.Dataset <- function(dataset, # nolint: object_name_linter.
     dataset = dataset,
     dataname = dataname,
     keys = keys,
+    parent_name = parent_name,
+    parent = parent,
+    join_keys = join_keys,
     label = label
   )
 }

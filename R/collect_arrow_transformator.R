@@ -1,6 +1,6 @@
 # Package-level column selection registry: named list of character vectors.
-# collect_arrow_transformator() and ArrowFilteredDataset apply dplyr::select()
-# before dplyr::collect() when set. Register via register_arrow_select_columns().
+# collect_arrow_transformator() applies dplyr::select() before dplyr::collect()
+# when set. Register via register_arrow_select_columns().
 .arrow_select_columns <- new.env(parent = emptyenv())
 
 #' Register columns to select before Arrow collect
@@ -8,8 +8,7 @@
 #' @description `r lifecycle::badge("experimental")`
 #'
 #' Registers a character vector of column names that
-#' `collect_arrow_transformator()` (and `ArrowFilteredDataset` when collecting
-#' filtered data for the filter panel) will pass to `dplyr::select()` before
+#' `collect_arrow_transformator()` will pass to `dplyr::select()` before
 #' `dplyr::collect()`. Key columns (join keys) are always retained regardless
 #' of what is registered here. This pushes column pruning into Parquet so only
 #' the needed columns are read from disk and materialised into R memory.
@@ -52,9 +51,10 @@ register_arrow_select_columns <- function(dataname, columns) {
 #' `dplyr::collect()`, automatically retaining join keys from `td`.
 #'
 #' When `evict_after_minutes` is set, an internal timer invalidates this
-#' transformator's reactive after inactivity so Shiny drops the cached
-#' collected `data.frame`s and `gc()` reclaims memory. When the user returns to
-#' the tab, the reactive re-runs and re-collects from Parquet automatically.
+#' transformator's reactive once that many minutes have passed since the last
+#' collect. **Inside a `teal` app this does not currently reduce memory use**:
+#' `teal` keeps the previous result and re-collects immediately, even when the
+#' module is not visible. See <https://github.com/pharmaverse/teal/issues/1774>.
 #'
 #' Place this as the **first** entry in a module's `transformators` list.
 #'
@@ -64,10 +64,12 @@ register_arrow_select_columns <- function(dataname, columns) {
 #' @param on_collect Optional session-scoped callback `function(name, nrow, mb)`
 #'   called after each collect (and with `nrow = 0L, mb = 0` on eviction).
 #'   Use to drive live memory tracking UI.
-#' @param evict_after_minutes (`numeric(1)` or `NULL`) optional minutes of
-#'   inactivity before collected data is evicted and garbage collected.
+#' @param evict_after_minutes (`numeric(1)` or `NULL`) optional minutes since
+#'   the last collect before collected data is evicted. See Description for the
+#'   current limitation in `teal` apps.
 #'   Must be >= 0.1 when specified. Defaults to `NULL` (no eviction).
-#' @param poll_interval_seconds (`numeric(1)`) how often to check inactivity
+#' @param poll_interval_seconds (`numeric(1)`) how often to check the
+#'   elapsed time
 #'   when `evict_after_minutes` is set. Defaults to 30 seconds.
 #'
 #' @return A `teal_transform_module`.
@@ -109,7 +111,7 @@ collect_arrow_transformator <- function(datasets = NULL,
               gc(verbose = FALSE)
               if (is.function(on_collect)) {
                 for (nm in evicted) {
-                  on_collect(nm, 0L, 0)
+                  shiny::isolate(on_collect(nm, 0L, 0))
                 }
               }
             }
@@ -166,7 +168,8 @@ collect_arrow_transformator <- function(datasets = NULL,
             for (nm in arrow_names) {
               df <- td[[nm]]
               mb <- as.numeric(utils::object.size(df)) / 1e6
-              on_collect(nm, nrow(df), mb)
+              # isolate: values read by the callback must not trigger a re-collect
+              shiny::isolate(on_collect(nm, nrow(df), mb))
             }
           }
           td

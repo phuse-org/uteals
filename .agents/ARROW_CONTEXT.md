@@ -59,7 +59,7 @@ This POC pairs two components:
   It collects only the requested datasets, pushes registered column selections
   (plus `teal.data::join_keys()`) down to Parquet using base R `|>`, accepts a
   session-scoped `on_collect` callback, and optionally evicts collected data
-  after `evict_after_minutes` of inactivity by invalidating its own reactive.
+  `evict_after_minutes` after the last collect by invalidating its own reactive.
 
 ### Data loading
 
@@ -101,20 +101,15 @@ transformators = list(
 
 ### Eviction (built into `collect_arrow_transformator`)
 
-When `evict_after_minutes` is provided, `collect_arrow_transformator()` polls
-every `poll_interval_seconds`. When inactivity is detected:
+**Known limitation:** this does not currently free memory in a `teal` app. `teal`
+stores the last result and observes the transformator's reactive, so eviction is
+followed by an immediate re-collect, even when the tab is hidden. It needs support
+in `teal`: https://github.com/pharmaverse/teal/issues/1774
 
-1. Resets `last_collected` to `NULL` and increments an internal `evict_token`
-2. Invalidates `collect_arrow_transformator()`'s own reactive so Shiny clears
-   the cached collected `data.frame`s (`.value <<- NULL`) and cascades
-   invalidation downstream; because the tab is hidden, it is not re-run until
-   the next visit
-3. Calls `gc(verbose = FALSE)` to reclaim memory immediately
-4. Fires the session-scoped `on_collect(name, 0L, 0)` callback so the RAM panel
-   updates downward
-
-On next visit the reactive re-runs, re-collects from Parquet, and resets the
-inactivity timer.
+When `evict_after_minutes` is provided, `collect_arrow_transformator()` checks the
+time since the last collect every `poll_interval_seconds`. After the limit it
+increments `evict_token`, which invalidates its reactive, and calls
+`on_collect(name, 0L, 0)`.
 
 ### Column pushdown
 
@@ -161,9 +156,7 @@ whenever a dataset is collected or evicted, driving all reactive outputs.
 
 **Why keep eviction inside `collect_arrow_transformator()`?**
 A separate downstream transformator cannot invalidate the upstream reactive
-that caches the collected `data.frame`s. Incrementing `evict_token` inside
-`collect_arrow_transformator()` itself clears Shiny's cached value so memory is
-actually reclaimed and revisited tabs re-collect from Parquet.
+that caches the collected `data.frame`s. See the known limitation above.
 
 **Why session-scoped `on_collect` instead of a package-level callback env?**
 A package-level environment is shared across all concurrent users in one Posit

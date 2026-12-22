@@ -22,112 +22,144 @@ bottom of this file whenever an Arrow \code{Table} or \code{Dataset} is passed.
 }
 \section{Methods}{
 \subsection{Public methods}{
-\itemize{
-\item \href{#method-ArrowFilteredDataset-new}{\code{ArrowFilteredDataset$new()}}
-\item \href{#method-ArrowFilteredDataset-get_dataset}{\code{ArrowFilteredDataset$get_dataset()}}
-\item \href{#method-ArrowFilteredDataset-get_filter_overview}{\code{ArrowFilteredDataset$get_filter_overview()}}
-\item \href{#method-ArrowFilteredDataset-clone}{\code{ArrowFilteredDataset$clone()}}
+  \itemize{
+    \item \href{#method-ArrowFilteredDataset-initialize}{\code{ArrowFilteredDataset$new()}}
+    \item \href{#method-ArrowFilteredDataset-get_dataset}{\code{ArrowFilteredDataset$get_dataset()}}
+    \item \href{#method-ArrowFilteredDataset-get_call}{\code{ArrowFilteredDataset$get_call()}}
+    \item \href{#method-ArrowFilteredDataset-get_filter_overview}{\code{ArrowFilteredDataset$get_filter_overview()}}
+    \item \href{#method-ArrowFilteredDataset-clone}{\code{ArrowFilteredDataset$clone()}}
+  }
 }
-}
-\if{html}{\out{
-<details><summary>Inherited methods</summary>
+\if{html}{\out{<details><summary>Inherited methods</summary>
 <ul>
-<li><span class="pkg-link" data-pkg="teal.slice" data-topic="FilteredDataset" data-id="clear_filter_states"><a href='../../teal.slice/html/FilteredDataset.html#method-FilteredDataset-clear_filter_states'><code>teal.slice::FilteredDataset$clear_filter_states()</code></a></span></li>
-<li><span class="pkg-link" data-pkg="teal.slice" data-topic="FilteredDataset" data-id="destroy"><a href='../../teal.slice/html/FilteredDataset.html#method-FilteredDataset-destroy'><code>teal.slice::FilteredDataset$destroy()</code></a></span></li>
-<li><span class="pkg-link" data-pkg="teal.slice" data-topic="FilteredDataset" data-id="format"><a href='../../teal.slice/html/FilteredDataset.html#method-FilteredDataset-format'><code>teal.slice::FilteredDataset$format()</code></a></span></li>
-<li><span class="pkg-link" data-pkg="teal.slice" data-topic="FilteredDataset" data-id="get_dataname"><a href='../../teal.slice/html/FilteredDataset.html#method-FilteredDataset-get_dataname'><code>teal.slice::FilteredDataset$get_dataname()</code></a></span></li>
-<li><span class="pkg-link" data-pkg="teal.slice" data-topic="FilteredDataset" data-id="get_dataset_label"><a href='../../teal.slice/html/FilteredDataset.html#method-FilteredDataset-get_dataset_label'><code>teal.slice::FilteredDataset$get_dataset_label()</code></a></span></li>
-<li><span class="pkg-link" data-pkg="teal.slice" data-topic="FilteredDataset" data-id="get_filter_state"><a href='../../teal.slice/html/FilteredDataset.html#method-FilteredDataset-get_filter_state'><code>teal.slice::FilteredDataset$get_filter_state()</code></a></span></li>
-<li><span class="pkg-link" data-pkg="teal.slice" data-topic="FilteredDataset" data-id="get_keys"><a href='../../teal.slice/html/FilteredDataset.html#method-FilteredDataset-get_keys'><code>teal.slice::FilteredDataset$get_keys()</code></a></span></li>
-<li><span class="pkg-link" data-pkg="teal.slice" data-topic="FilteredDataset" data-id="print"><a href='../../teal.slice/html/FilteredDataset.html#method-FilteredDataset-print'><code>teal.slice::FilteredDataset$print()</code></a></span></li>
-<li><span class="pkg-link" data-pkg="teal.slice" data-topic="FilteredDataset" data-id="srv_active"><a href='../../teal.slice/html/FilteredDataset.html#method-FilteredDataset-srv_active'><code>teal.slice::FilteredDataset$srv_active()</code></a></span></li>
-<li><span class="pkg-link" data-pkg="teal.slice" data-topic="FilteredDataset" data-id="srv_add"><a href='../../teal.slice/html/FilteredDataset.html#method-FilteredDataset-srv_add'><code>teal.slice::FilteredDataset$srv_add()</code></a></span></li>
-<li><span class="pkg-link" data-pkg="teal.slice" data-topic="FilteredDataset" data-id="ui_active"><a href='../../teal.slice/html/FilteredDataset.html#method-FilteredDataset-ui_active'><code>teal.slice::FilteredDataset$ui_active()</code></a></span></li>
-<li><span class="pkg-link" data-pkg="teal.slice" data-topic="DataframeFilteredDataset" data-id="get_call"><a href='../../teal.slice/html/DataframeFilteredDataset.html#method-DataframeFilteredDataset-get_call'><code>teal.slice::DataframeFilteredDataset$get_call()</code></a></span></li>
-<li><span class="pkg-link" data-pkg="teal.slice" data-topic="DataframeFilteredDataset" data-id="remove_filter_state"><a href='../../teal.slice/html/DataframeFilteredDataset.html#method-DataframeFilteredDataset-remove_filter_state'><code>teal.slice::DataframeFilteredDataset$remove_filter_state()</code></a></span></li>
-<li><span class="pkg-link" data-pkg="teal.slice" data-topic="DataframeFilteredDataset" data-id="set_filter_state"><a href='../../teal.slice/html/DataframeFilteredDataset.html#method-DataframeFilteredDataset-set_filter_state'><code>teal.slice::DataframeFilteredDataset$set_filter_state()</code></a></span></li>
-<li><span class="pkg-link" data-pkg="teal.slice" data-topic="DataframeFilteredDataset" data-id="ui_add"><a href='../../teal.slice/html/DataframeFilteredDataset.html#method-DataframeFilteredDataset-ui_add'><code>teal.slice::DataframeFilteredDataset$ui_add()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="teal.slice" data-topic="FilteredDataset" data-id="clear_filter_states"><a href='../../teal.slice/html/FilteredDataset.html#method-FilteredDataset-clear_filter_states'><code>teal.slice::FilteredDataset$clear_filter_states()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="teal.slice" data-topic="FilteredDataset" data-id="destroy"><a href='../../teal.slice/html/FilteredDataset.html#method-FilteredDataset-destroy'><code>teal.slice::FilteredDataset$destroy()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="teal.slice" data-topic="FilteredDataset" data-id="format"><a href='../../teal.slice/html/FilteredDataset.html#method-FilteredDataset-format'><code>teal.slice::FilteredDataset$format()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="teal.slice" data-topic="FilteredDataset" data-id="get_dataname"><a href='../../teal.slice/html/FilteredDataset.html#method-FilteredDataset-get_dataname'><code>teal.slice::FilteredDataset$get_dataname()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="teal.slice" data-topic="FilteredDataset" data-id="get_dataset_label"><a href='../../teal.slice/html/FilteredDataset.html#method-FilteredDataset-get_dataset_label'><code>teal.slice::FilteredDataset$get_dataset_label()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="teal.slice" data-topic="FilteredDataset" data-id="get_filter_state"><a href='../../teal.slice/html/FilteredDataset.html#method-FilteredDataset-get_filter_state'><code>teal.slice::FilteredDataset$get_filter_state()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="teal.slice" data-topic="FilteredDataset" data-id="get_keys"><a href='../../teal.slice/html/FilteredDataset.html#method-FilteredDataset-get_keys'><code>teal.slice::FilteredDataset$get_keys()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="teal.slice" data-topic="FilteredDataset" data-id="print"><a href='../../teal.slice/html/FilteredDataset.html#method-FilteredDataset-print'><code>teal.slice::FilteredDataset$print()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="teal.slice" data-topic="FilteredDataset" data-id="srv_active"><a href='../../teal.slice/html/FilteredDataset.html#method-FilteredDataset-srv_active'><code>teal.slice::FilteredDataset$srv_active()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="teal.slice" data-topic="FilteredDataset" data-id="srv_add"><a href='../../teal.slice/html/FilteredDataset.html#method-FilteredDataset-srv_add'><code>teal.slice::FilteredDataset$srv_add()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="teal.slice" data-topic="FilteredDataset" data-id="ui_active"><a href='../../teal.slice/html/FilteredDataset.html#method-FilteredDataset-ui_active'><code>teal.slice::FilteredDataset$ui_active()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="teal.slice" data-topic="DataframeFilteredDataset" data-id="remove_filter_state"><a href='../../teal.slice/html/DataframeFilteredDataset.html#method-DataframeFilteredDataset-remove_filter_state'><code>teal.slice::DataframeFilteredDataset$remove_filter_state()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="teal.slice" data-topic="DataframeFilteredDataset" data-id="set_filter_state"><a href='../../teal.slice/html/DataframeFilteredDataset.html#method-DataframeFilteredDataset-set_filter_state'><code>teal.slice::DataframeFilteredDataset$set_filter_state()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="teal.slice" data-topic="DataframeFilteredDataset" data-id="ui_add"><a href='../../teal.slice/html/DataframeFilteredDataset.html#method-DataframeFilteredDataset-ui_add'><code>teal.slice::DataframeFilteredDataset$ui_add()</code></a></span></li>
 </ul>
-</details>
-}}
+</details>}}
 \if{html}{\out{<hr>}}
-\if{html}{\out{<a id="method-ArrowFilteredDataset-new"></a>}}
-\if{latex}{\out{\hypertarget{method-ArrowFilteredDataset-new}{}}}
-\subsection{Method \code{new()}}{
-Initialise with an Arrow \code{Table} or \code{Dataset}.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{ArrowFilteredDataset$new(
+\if{html}{\out{<a id="method-ArrowFilteredDataset-initialize"></a>}}
+\if{latex}{\out{\hypertarget{method-ArrowFilteredDataset-initialize}{}}}
+\subsection{\code{ArrowFilteredDataset$new()}}{
+  Initialise with an Arrow \code{Table} or \code{Dataset}.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{ArrowFilteredDataset$new(
   dataset,
   dataname,
   keys = character(0),
+  parent_name = character(0),
+  parent = NULL,
+  join_keys = character(0),
   label = attr(dataset, "label", exact = TRUE)
-)}\if{html}{\out{</div>}}
+)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{dataset}}{(\code{ArrowTabular} | \code{Dataset}) Arrow object.}
+      \item{\code{dataname}}{(\code{character(1)}) syntactically valid dataset name.}
+      \item{\code{keys}}{(\code{character}) optional primary key column names.}
+      \item{\code{parent_name}}{(\code{character(1)}) optional name of the parent dataset.}
+      \item{\code{parent}}{(\code{reactive}) optional, returns the filtered parent dataset.}
+      \item{\code{join_keys}}{(\code{character}) optional named vector of join keys; names
+are columns of this dataset, values are columns of the parent.}
+      \item{\code{label}}{(\code{character(1)}) optional dataset label.}
+    }
+    \if{html}{\out{</div>}}
+  }
 }
 
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{dataset}}{(\code{ArrowTabular} | \code{Dataset}) Arrow object.}
-
-\item{\code{dataname}}{(\code{character(1)}) syntactically valid dataset name.}
-
-\item{\code{keys}}{(\code{character}) optional primary key column names.}
-
-\item{\code{label}}{(\code{character(1)}) optional dataset label.}
-}
-\if{html}{\out{</div>}}
-}
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-ArrowFilteredDataset-get_dataset"></a>}}
 \if{latex}{\out{\hypertarget{method-ArrowFilteredDataset-get_dataset}{}}}
-\subsection{Method \code{get_dataset()}}{
-Returns the stored dataset.
+\subsection{\code{ArrowFilteredDataset$get_dataset()}}{
+  Returns the stored dataset.
 
 For \code{filtered = FALSE} returns the Arrow object (not collected).
 For \code{filtered = TRUE} returns a reactive yielding the filtered Arrow
 object, which \code{collect_arrow_transformator()} collects lazily.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{ArrowFilteredDataset$get_dataset(filtered = FALSE)}\if{html}{\out{</div>}}
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{ArrowFilteredDataset$get_dataset(filtered = FALSE)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{filtered}}{(\code{logical(1)})}
+    }
+    \if{html}{\out{</div>}}
+  }
 }
 
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{filtered}}{(\code{logical(1)})}
+\if{html}{\out{<hr>}}
+\if{html}{\out{<a id="method-ArrowFilteredDataset-get_call"></a>}}
+\if{latex}{\out{\hypertarget{method-ArrowFilteredDataset-get_call}{}}}
+\subsection{\code{ArrowFilteredDataset$get_call()}}{
+  Gets the filter calls, adjusted so that Arrow can run them.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{ArrowFilteredDataset$get_call(sid = "")}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{sid}}{(\code{character}) id of a filter to leave out.}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    A \code{list} of calls, or \code{NULL}.
+  }
 }
-\if{html}{\out{</div>}}
-}
-}
+
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-ArrowFilteredDataset-get_filter_overview"></a>}}
 \if{latex}{\out{\hypertarget{method-ArrowFilteredDataset-get_filter_overview}{}}}
-\subsection{Method \code{get_filter_overview()}}{
-Filter overview row — uses Arrow \code{nrow()} and \code{dplyr::distinct()} before
-\code{collect()} to avoid pulling full datasets into R memory.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{ArrowFilteredDataset$get_filter_overview()}\if{html}{\out{</div>}}
+\subsection{\code{ArrowFilteredDataset$get_filter_overview()}}{
+  Filter overview row. Counts are computed by Arrow, so only the counts and
+distinct keys are pulled into R memory.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{ArrowFilteredDataset$get_filter_overview()}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    A \code{data.frame}.
+  }
 }
 
-\subsection{Returns}{
-A \code{data.frame}.
-}
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-ArrowFilteredDataset-clone"></a>}}
 \if{latex}{\out{\hypertarget{method-ArrowFilteredDataset-clone}{}}}
-\subsection{Method \code{clone()}}{
-The objects of this class are cloneable with this method.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{ArrowFilteredDataset$clone(deep = FALSE)}\if{html}{\out{</div>}}
+\subsection{\code{ArrowFilteredDataset$clone()}}{
+  The objects of this class are cloneable with this method.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{ArrowFilteredDataset$clone(deep = FALSE)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{deep}}{Whether to make a deep clone.}
+    }
+    \if{html}{\out{</div>}}
+  }
 }
 
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{deep}}{Whether to make a deep clone.}
-}
-\if{html}{\out{</div>}}
-}
-}
 }

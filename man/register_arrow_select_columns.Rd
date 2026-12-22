@@ -15,8 +15,7 @@ register_arrow_select_columns(dataname, columns)
 \ifelse{html}{\href{https://lifecycle.r-lib.org/articles/stages.html#experimental}{\figure{lifecycle-experimental.svg}{options: alt='[Experimental]'}}}{\strong{[Experimental]}}
 
 Registers a character vector of column names that
-\code{collect_arrow_transformator()} (and \code{ArrowFilteredDataset} when collecting
-filtered data for the filter panel) will pass to \code{dplyr::select()} before
+\code{collect_arrow_transformator()} will pass to \code{dplyr::select()} before
 \code{dplyr::collect()}. Key columns (join keys) are always retained regardless
 of what is registered here. This pushes column pruning into Parquet so only
 the needed columns are read from disk and materialised into R memory.

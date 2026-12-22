@@ -1,5 +1,6 @@
 # Version 0.0.6.9000
 
+- Added experimental support for lazy Arrow datasets in `teal` apps: filters are applied by Arrow before the data is loaded, and `collect_arrow_transformator()` collects only what a module needs. See the `arrow-backend` vignette.
 - Added `input_visibility_transformator()`: a `teal_transform_module` that auto-discovers Shiny inputs in a module's encoding panel and provides per-input visibility toggles with Show all / Hide all controls.
 
 # Version 0.0.6

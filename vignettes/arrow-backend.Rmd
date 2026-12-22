@@ -32,8 +32,7 @@ needed, when it is needed:
 - **When a module renders** — `collect_arrow_transformator()` collects only
   the datasets that module declares, prunes columns registered via
   `register_arrow_select_columns()` (retaining `teal.data::join_keys()`
-  automatically), and optionally evicts collected `data.frame`s after
-  inactivity.
+  automatically).
 
 Modules still receive plain `data.frame`s, so existing `teal` module code does
 not change.
@@ -47,7 +46,6 @@ uteals Arrow:
             -> filter applied -> ArrowFilteredDataset pushes predicates
             -> module opens -> collect_arrow_transformator() prunes columns & collects
             -> small data.frame -> module renders as normal
-            -> idle timeout (optional) -> reactive invalidated & gc() frees RAM
 ```
 
 ## Setup
@@ -92,8 +90,8 @@ td <- teal_data() |>
   )
 ```
 
-Passing paths as parameters to `within()` keeps `teal`'s Show R Code
-reproducible.
+Passing paths as parameters to `within()` puts the actual paths in `teal`'s
+Show R Code. See [Known limitations](#known-limitations) for its data check.
 
 ### Step 3: Register needed columns
 
@@ -117,8 +115,7 @@ register_arrow_select_columns("ADAE", c(
 ### Step 4: Attach `collect_arrow_transformator()` to modules
 
 Place `collect_arrow_transformator()` first in each module's `transformators`
-list. Set `evict_after_minutes` to drop collected `data.frame`s after a period
-of inactivity; revisiting the tab re-collects from Parquet automatically.
+list.
 
 ```{r app}
 teal.data::join_keys(td) <- teal.data::join_keys(
@@ -140,8 +137,7 @@ app <- teal::init(
       ),
       transformators = list(
         collect_arrow_transformator(
-          datasets = "ADSL",
-          evict_after_minutes = 15
+          datasets = "ADSL"
         )
       )
     ),
@@ -153,15 +149,13 @@ app <- teal::init(
       llt = teal.transform::choices_selected(c("AEDECOD", "AETERM"), "AEDECOD"),
       transformators = list(
         collect_arrow_transformator(
-          datasets = c("ADSL", "ADAE"),
-          evict_after_minutes = 15
+          datasets = c("ADSL", "ADAE")
         )
       )
     )
   ),
   filter = teal::teal_slices(
     teal::teal_slice("ADSL", "SAFFL", selected = "Y", title = "Safety Population"),
-    teal::teal_slice("ADAE", "SAFFL", selected = "Y", title = "Safety Population"),
     teal::teal_slice("ADAE", "TRTEMFL", selected = "Y", title = "Treatment-Emergent")
   )
 )
@@ -352,7 +346,6 @@ sprintf(
 | Memory at startup | Full dataset in RAM | Schema only (~1 KB) |
 | Memory per render | Full dataset in RAM | Filtered + pruned columns only |
 | Filter panel | Works on in-memory `data.frame` | Pushes predicates to Arrow via `ArrowFilteredDataset` |
-| Eviction | Manual | Built into `collect_arrow_transformator(evict_after_minutes = ...)` |
 | Callbacks | N/A | Session-scoped `on_collect` (safe across concurrent users) |
 | Module changes needed | None | Add `collect_arrow_transformator()` to `transformators` |
 
@@ -367,13 +360,19 @@ Passing a regular `data.frame` instead of an Arrow object leaves standard
 - **Global column selections per dataset** — all modules sharing a dataset use
   the same registered column vector. Register the union of columns needed across
   modules for that dataset.
-- **No cross-dataset parent key filtering yet** — parent-to-child join key
-  filtering (for example, automatically restricting `ADAE` to subjects in the
-  `ADSL` safety population) is not implemented. Apply explicit `teal_slice()`
-  filters on each dataset.
-- **Filter overview counts after first collect** — `obs_filtered` and
-  `subjects_filtered` stay `NA` until the dataset is collected for the first
-  time so startup stays lazy.
+- **Show R Code stops at the data check in a new session** — `teal` adds
+  `stopifnot(rlang::hash(ADSL) == "...")` for each dataset. With `rlang` 1.3.0,
+  the hash of an Arrow object changes each time it is opened, so this line fails
+  even when the data is unchanged. Remove the line to run the code. See
+  [teal#1775](https://github.com/pharmaverse/teal/issues/1775).
+- **Eviction does not free memory yet** — with `evict_after_minutes`, `teal`
+  keeps the previous result and re-collects immediately, so memory use does not
+  drop. See [teal#1774](https://github.com/pharmaverse/teal/issues/1774).
+- **Total subjects shown as `NA`** — the data summary cannot count subjects in
+  the unfiltered Arrow dataset. See
+  [teal#1773](https://github.com/pharmaverse/teal/issues/1773).
+- **Arrow parent with a `data.frame` child** — `teal.slice` cannot join these.
+  If a parent dataset is an Arrow object, open its child datasets with Arrow too.
 - **Unsupported Arrow filter expressions fail loudly** — `ArrowFilteredDataset`
   throws an error rather than silently returning unfiltered data when a filter
   call cannot be translated by Arrow.

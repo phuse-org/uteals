@@ -20,11 +20,13 @@ falls back to collecting all Arrow objects in scope.}
 called after each collect (and with \verb{nrow = 0L, mb = 0} on eviction).
 Use to drive live memory tracking UI.}
 
-\item{evict_after_minutes}{(\code{numeric(1)} or \code{NULL}) optional minutes of
-inactivity before collected data is evicted and garbage collected.
+\item{evict_after_minutes}{(\code{numeric(1)} or \code{NULL}) optional minutes since
+the last collect before collected data is evicted. See Description for the
+current limitation in \code{teal} apps.
 Must be >= 0.1 when specified. Defaults to \code{NULL} (no eviction).}
 
-\item{poll_interval_seconds}{(\code{numeric(1)}) how often to check inactivity
+\item{poll_interval_seconds}{(\code{numeric(1)}) how often to check the
+elapsed time
 when \code{evict_after_minutes} is set. Defaults to 30 seconds.}
 }
 \value{
@@ -44,9 +46,10 @@ transformator injects \code{dplyr::select(dplyr::any_of(...))} before
 \code{dplyr::collect()}, automatically retaining join keys from \code{td}.
 
 When \code{evict_after_minutes} is set, an internal timer invalidates this
-transformator's reactive after inactivity so Shiny drops the cached
-collected \code{data.frame}s and \code{gc()} reclaims memory. When the user returns to
-the tab, the reactive re-runs and re-collects from Parquet automatically.
+transformator's reactive once that many minutes have passed since the last
+collect. \strong{Inside a \code{teal} app this does not currently reduce memory use}:
+\code{teal} keeps the previous result and re-collects immediately, even when the
+module is not visible. See \url{https://github.com/pharmaverse/teal/issues/1774}.
 
 Place this as the \strong{first} entry in a module's \code{transformators} list.
 }
