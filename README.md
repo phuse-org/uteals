@@ -27,7 +27,7 @@ for latest available features.
 
 The `uteals` package is being developed by the **Teal Enhancements for Industry Adoption** PHUSE working group.
 For more information about this initiative,
-visit [`PHUSE` website](https://advance.hub.phuse.global/wiki/spaces/WEL/pages/30441473/Teal+Enhancements+for+Cross-Industry+Adoption).
+visit [`PHUSE` website](https://www.phuse.global/working-groups/projects/data-visualisation-open-source-technology/teal-enhancements-for-cross-industry-adoption).
 
 ## Acknowledgments
 

@@ -67,5 +67,4 @@ Suggests:
   teal.transform
 VignetteBuilder: knitr
 Config/Needs/website: insightsengineering/nesttemplate
-Config/roxygen2/version: 8.1.1
-RoxygenNote: 7.3.3
+Config/roxygen2/version: 8.1.2
