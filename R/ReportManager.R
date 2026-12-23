@@ -708,7 +708,7 @@ ReportManager <- R6::R6Class("ReportManager", # nolint: object_name_linter
           )
           if (length(idx) > 0) {
             card[[idx[1]]] <- output
-            reporter$replace_card(card = teal_card(card), card_id = card_name)
+            reporter$replace_card(card = teal.reporter::teal_card(card), card_id = card_name)
             reporter$to_jsondir(report_dir)
           }
         }
