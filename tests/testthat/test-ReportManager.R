@@ -683,3 +683,35 @@ testthat::test_that("load_report refreshes available_reports with the lock just 
 
   testthat::expect_identical(shiny::isolate(rm$available_reports())$locked_by, "Current User")
 })
+
+# rebuild_report --------------------------------------------------------
+
+testthat::test_that("rebuild_report works without attaching teal.reporter", {
+  skip_if_not_installed("teal.reporter")
+  testthat::local_mocked_bindings(showNotification = function(...) NULL)
+  tmp <- withr::local_tempdir()
+
+  rm <- make_rm(tmp)
+  rep <- teal.reporter::Reporter$new()
+  lyt <- rtables::analyze(
+    rtables::split_rows_by(rtables::basic_table(), "Species"),
+    "Sepal.Length"
+  )
+  initial_tbl <- rtables::build_table(lyt, utils::head(datasets::iris, 3))
+  rebuilt_tbl <- rtables::build_table(lyt, datasets::iris)
+  code <- paste0(
+    "rtables::build_table(",
+    "rtables::analyze(",
+    "rtables::split_rows_by(rtables::basic_table(), 'Species'), ",
+    "'Sepal.Length'), ",
+    "datasets::iris)"
+  )
+  rep$append_cards(teal.reporter::teal_card(teal.reporter::code_chunk(code), initial_tbl))
+  shiny::isolate(rm$save_report_files("rebuild_test", rep))
+
+  testthat::expect_false("package:teal.reporter" %in% search())
+  utils::capture.output(result <- shiny::isolate(rm$rebuild_report("rebuild_test", rep)))
+
+  testthat::expect_false(identical(result$last_rebuild, "Never"))
+  testthat::expect_equal(rep$get_cards()[[1L]][[2L]], rebuilt_tbl)
+})
